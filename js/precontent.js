@@ -985,8 +985,53 @@ export async function precontent(config, pack) {
 const qlWhmxGuards = new Set();
 let qlWhmxTicker = null;
 
+function qlWhmxIsOwner(player) {
+	if (!player) {
+		return false;
+	}
+	try {
+		if (player.name1 == "qiuli" || player.name2 == "qiuli") {
+			return true;
+		}
+		//没有 name1/name2 的早期对象才退回看 name，避免换将后旧名字残留误判
+		if (!player.name1 && !player.name2 && player.name == "qiuli") {
+			return true;
+		}
+	} catch (e) {}
+	try {
+		if (Array.isArray(player.skills) && player.skills.indexOf("ql_whmx") >= 0) {
+			return true;
+		}
+	} catch (e) {}
+	return false;
+}
+
+//轻量安装：只打标记、锁技能，不碰血量和数组（玩家还没进入对局时也能安全调用）
+function qlWhmxInstall(player) {
+	if (!player || player._qlWhmxUndying) {
+		return player;
+	}
+	player._qlWhmxUndying = true;
+	player._qlWhmxSeat = Array.isArray(game.players) ? game.players.indexOf(player) : -1;
+	player._qlWhmxName = player.name1 || player.name;
+	qlWhmxGuards.add(player);
+	qlWhmxGuardSkills(player);
+	return player;
+}
+
 function qlWhmxIsGuard(player) {
-	return !!(player && player._qlWhmxUndying);
+	if (!player) {
+		return false;
+	}
+	if (player._qlWhmxUndying) {
+		return true;
+	}
+	//保护标记还没装上的更早时机（对手可能抢在 enterGame 之前动手）：按角色身份直接认
+	if (qlWhmxIsOwner(player)) {
+		qlWhmxInstall(player);
+		return true;
+	}
+	return false;
 }
 
 //修复循环的 next/previous 指针（被强行移出存活列表时会断链）
@@ -1016,6 +1061,9 @@ function qlWhmxGuardSkills(player) {
 		return;
 	}
 	player._qlWhmxSkills = real.slice();
+	if (qlWhmxIsOwner(player) && player._qlWhmxSkills.indexOf("ql_whmx") < 0) {
+		player._qlWhmxSkills.push("ql_whmx");
+	}
 	player._qlWhmxRealSkills = real;
 	const proxy = new Proxy(real, {
 		set(target, property, value) {
@@ -1067,6 +1115,22 @@ function qlWhmxGuardSkills(player) {
 	player._qlWhmxSkillsGuard = true;
 }
 
+//这个人是否真的属于当前这一局（避免把还没进场/已换下的旧对象插进存活列表）
+function qlWhmxInGame(player) {
+	if (!player || !Array.isArray(game.players)) {
+		return false;
+	}
+	if (game.players.indexOf(player) >= 0) {
+		return true;
+	}
+	try {
+		if (player.playerid !== undefined && lib.playerOL && lib.playerOL[player.playerid] === player) {
+			return true;
+		}
+	} catch (e) {}
+	return false;
+}
+
 //被判定死亡时的求生处理：恢复血量、去掉死亡标记、回到存活列表
 function qlWhmxKeepAlive(player) {
 	if (!player) {
@@ -1075,9 +1139,9 @@ function qlWhmxKeepAlive(player) {
 	player._qlWhmxUndying = true;
 	qlWhmxGuards.add(player);
 	try {
-		player.classList.remove("dead");
-		player.classList.remove("turnedover");
-		player.classList.remove("out");
+		qlWhmxRemoveClass(player, "dead");
+		qlWhmxRemoveClass(player, "turnedover");
+		qlWhmxRemoveClass(player, "out");
 		if (player.node) {
 			if (player.node.hp) {
 				player.node.hp.show();
@@ -1106,7 +1170,7 @@ function qlWhmxKeepAlive(player) {
 			_status.dying.remove(player);
 		}
 	} catch (e) {}
-	if (game.players && game.players.indexOf(player) < 0) {
+	if (game.players && game.players.indexOf(player) < 0 && qlWhmxInGame(player)) {
 		const seat = typeof player._qlWhmxSeat == "number" && player._qlWhmxSeat >= 0 ? player._qlWhmxSeat : game.players.length;
 		game.players.splice(Math.min(seat, game.players.length), 0, player);
 	}
@@ -1152,6 +1216,287 @@ function qlWhmxSilentEvent(player) {
 	return event;
 }
 
+/* ---- 对抗“假装无敌”类扩展：它们会给玩家实例装 className / classList 代理，
+   让 classList.contains("dead") 永远为假，并把死者从 game.dead 拉回存活列表。
+   这里统一改用真实 classList，并用玩家自身标记决定生死，避免被代理骗过。 ---- */
+
+//取原生 classList，绕过实例上的 getter 代理
+function qlWhmxRawClassList(player) {
+	if (!player) {
+		return null;
+	}
+	try {
+		if (typeof Element != "undefined" && Element.prototype) {
+			const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "classList");
+			if (descriptor && typeof descriptor.get == "function") {
+				const list = descriptor.get.call(player);
+				if (list) {
+					return list;
+				}
+			}
+		}
+	} catch (e) {}
+	try {
+		return player.classList || null;
+	} catch (e) {
+		return null;
+	}
+}
+
+function qlWhmxHasClass(player, name) {
+	try {
+		const list = qlWhmxRawClassList(player);
+		return !!(list && list.contains(name));
+	} catch (e) {
+		return false;
+	}
+}
+
+function qlWhmxAddClass(player, name) {
+	try {
+		const list = qlWhmxRawClassList(player);
+		if (list && !list.contains(name)) {
+			list.add(name);
+		}
+	} catch (e) {}
+}
+
+function qlWhmxRemoveClass(player, name) {
+	try {
+		const list = qlWhmxRawClassList(player);
+		if (list && list.contains(name)) {
+			list.remove(name);
+		}
+	} catch (e) {}
+}
+
+//能删就删掉别人装在实例上的假死壳；删不掉则靠下面的状态判定兜底
+function qlWhmxStripOwnWrappers(player) {
+	if (!player) {
+		return;
+	}
+	for (const key of ["die", "dying", "isDying", "isAlive", "isDead"]) {
+		try {
+			const descriptor = Object.getOwnPropertyDescriptor(player, key);
+			if (descriptor && descriptor.configurable) {
+				delete player[key];
+			}
+		} catch (e) {}
+	}
+}
+
+//生死判定层：保护对象恒活，被秋礼处决者恒死，其余走本体逻辑
+function qlWhmxPatchPlayerState() {
+	try {
+		const proto = lib.element.Player.prototype;
+		if (!proto || proto._qlWhmxStatePatched) {
+			return;
+		}
+		const originIsAlive = proto.isAlive;
+		const originIsDead = proto.isDead;
+		const originIsDying = proto.isDying;
+		if (typeof originIsAlive == "function") {
+			proto.isAlive = function () {
+				if (this._qlWhmxUndying) {
+					return true;
+				}
+				if (this._qlWhmxSlain) {
+					return false;
+				}
+				return originIsAlive.apply(this, arguments);
+			};
+		}
+		if (typeof originIsDead == "function") {
+			proto.isDead = function () {
+				if (this._qlWhmxUndying) {
+					return false;
+				}
+				if (this._qlWhmxSlain) {
+					return true;
+				}
+				return originIsDead.apply(this, arguments);
+			};
+		}
+		if (typeof originIsDying == "function") {
+			proto.isDying = function () {
+				if (this._qlWhmxUndying) {
+					return false;
+				}
+				return originIsDying.apply(this, arguments);
+			};
+		}
+		const originIsOut = proto.isOut;
+		if (typeof originIsOut == "function") {
+			proto.isOut = function () {
+				if (this._qlWhmxUndying) {
+					return false;
+				}
+				return originIsOut.apply(this, arguments);
+			};
+		}
+		proto._qlWhmxStatePatched = true;
+	} catch (e) {}
+}
+
+//被秋礼处决的人：永久标记，防止对方用“复活/捞人”逻辑把人拉回存活列表
+const qlWhmxSlains = new Set();
+
+function qlWhmxIsSlain(player) {
+	return !!(player && player._qlWhmxSlain);
+}
+
+function qlWhmxMarkSlain(player) {
+	if (!player) {
+		return;
+	}
+	player._qlWhmxSlain = true;
+	player._qlWhmxSlainName = player.name1 || player.name;
+	player._qlWhmxSlainAt = Date.now();
+	player._qlWhmxSlainRound = typeof game.roundNumber == "number" ? game.roundNumber : null;
+	qlWhmxSlains.add(player);
+}
+
+function qlWhmxClearSlain(player) {
+	if (!player) {
+		return;
+	}
+	try {
+		player._qlWhmxSlain = false;
+	} catch (e) {}
+	try {
+		delete player._qlWhmxSlain;
+	} catch (e) {}
+	qlWhmxSlains.delete(player);
+}
+
+//各客户端收到的处决对象补进本地集合（联机时由 broadcastAll 同步标记）
+function qlWhmxSyncSlainSet() {
+	for (const list of [game.dead, game.players]) {
+		if (!Array.isArray(list)) {
+			continue;
+		}
+		for (const player of list) {
+			if (player && player._qlWhmxSlain) {
+				qlWhmxSlains.add(player);
+			}
+		}
+	}
+}
+
+//维持“被处决者不在存活列表、在死亡列表、带死亡标记、血量为 0”
+function qlWhmxRefreshSlain(player) {
+	const inPlayers = Array.isArray(game.players) && game.players.indexOf(player) >= 0;
+	const inDead = Array.isArray(game.dead) && game.dead.indexOf(player) >= 0;
+	if (!inPlayers && inDead && qlWhmxHasClass(player, "dead") && typeof player.hp == "number" && player.hp <= 0) {
+		return;
+	}
+	if (typeof game.broadcastAll != "function") {
+		return;
+	}
+	game.broadcastAll(function (target) {
+		try {
+			const descriptor = typeof Element != "undefined" && Element.prototype ? Object.getOwnPropertyDescriptor(Element.prototype, "classList") : null;
+			const list = descriptor && typeof descriptor.get == "function" ? descriptor.get.call(target) : target.classList;
+			if (list) {
+				if (!list.contains("dead")) {
+					list.add("dead");
+				}
+				if (list.contains("turnedover")) {
+					list.remove("turnedover");
+				}
+				if (list.contains("out")) {
+					list.remove("out");
+				}
+			}
+		} catch (e) {}
+		try {
+			if (typeof target.hp == "number") {
+				target.hp = 0;
+			}
+		} catch (e) {}
+		try {
+			if (target.node) {
+				if (target.node.hp) {
+					target.node.hp.hide();
+				}
+				if (target.node.count) {
+					target.node.count.innerHTML = "0";
+					target.node.count.hide();
+				}
+				if (target.node.equips) {
+					target.node.equips.hide();
+				}
+			}
+		} catch (e) {}
+		try {
+			if (Array.isArray(game.players)) {
+				let index = game.players.indexOf(target);
+				while (index >= 0) {
+					Array.prototype.splice.call(game.players, index, 1);
+					index = game.players.indexOf(target);
+				}
+			}
+		} catch (e) {}
+		try {
+			if (Array.isArray(game.dead) && game.dead.indexOf(target) < 0) {
+				Array.prototype.push.call(game.dead, target);
+			}
+		} catch (e) {}
+		try {
+			if (_status.dying && typeof _status.dying.remove == "function") {
+				_status.dying.remove(target);
+			}
+		} catch (e) {}
+		try {
+			if (typeof target.update == "function") {
+				target.update();
+			}
+		} catch (e) {}
+	}, player);
+}
+
+function qlWhmxTickSlains() {
+	if (!qlWhmxSlains.size) {
+		return;
+	}
+	const now = Date.now();
+	qlWhmxSlains.forEach(function (player) {
+		try {
+			if (qlWhmxIsGuard(player)) {
+				qlWhmxClearSlain(player);
+				return;
+			}
+			const name = player.name1 || player.name;
+			//换将或换局后，同一个对象已经不再是刚才被处决的那个角色
+			if (player._qlWhmxSlainName && name && name !== player._qlWhmxSlainName) {
+				qlWhmxClearSlain(player);
+				return;
+			}
+			if (player._qlWhmxSlainAt && now - player._qlWhmxSlainAt > 30 * 60 * 1000) {
+				qlWhmxClearSlain(player);
+				return;
+			}
+			//新一局回合计数从 0/1 重新开始，旧局留下的处决标记不能带进新局
+			if (typeof game.roundNumber == "number" && typeof player._qlWhmxSlainRound == "number" && game.roundNumber < player._qlWhmxSlainRound) {
+				qlWhmxClearSlain(player);
+				return;
+			}
+			if (lib.playerOL && player.playerid !== undefined) {
+				const current = lib.playerOL[player.playerid];
+				if (current && current !== player) {
+					qlWhmxClearSlain(player);
+					return;
+				}
+			}
+			//对方可能清掉自定义属性来解除处决，这里每轮补回
+			if (!player._qlWhmxSlain) {
+				player._qlWhmxSlain = true;
+			}
+			qlWhmxRefreshSlain(player);
+		} catch (e) {}
+	});
+}
+
 //拦截死亡入口与夺技入口
 function qlWhmxPatch() {
 	try {
@@ -1185,6 +1530,7 @@ function qlWhmxPatch() {
 			proto._qlWhmxPatched = true;
 		}
 	} catch (e) {}
+	qlWhmxPatchPlayerState();
 	try {
 		if (typeof game.diex == "function" && !game.diex._qlWhmxPatched) {
 			const originDiex = game.diex;
@@ -1196,6 +1542,188 @@ function qlWhmxPatch() {
 			};
 			diex._qlWhmxPatched = true;
 			game.diex = diex;
+		}
+	} catch (e) {}
+	qlWhmxPatchCheckResult();
+	qlWhmxPatchOver();
+	qlWhmxPatchStart();
+	qlWhmxPatchInit();
+}
+
+//胜负判定前先救回保护对象：防止对手“点死”后立刻触发结算
+//胜负判定前先救回保护对象：防止对手“点死”后立刻触发结算
+function qlWhmxAliveNow(player) {
+	if (!player) {
+		return false;
+	}
+	try {
+		if (Array.isArray(game.players) && game.players.indexOf(player) < 0) {
+			return false;
+		}
+	} catch (e) {}
+	if (qlWhmxHasClass(player, "dead") || qlWhmxHasClass(player, "out")) {
+		return false;
+	}
+	return true;
+}
+
+//只认“这一局里”的玩家，避免把换局残留对象算进结算判断
+function qlWhmxInCurrentMatch(player) {
+	if (!player) {
+		return false;
+	}
+	try {
+		if (Array.isArray(game.players) && game.players.indexOf(player) >= 0) {
+			return true;
+		}
+		if (Array.isArray(game.dead) && game.dead.indexOf(player) >= 0) {
+			return true;
+		}
+	} catch (e) {}
+	return false;
+}
+
+function qlWhmxPatchOver() {
+	try {
+		if (typeof game.over != "function" || game.over._qlWhmxPatched) {
+			return;
+		}
+		const originOver = game.over;
+	const over = function () {
+			let dead = false;
+			let guardAlive = false;
+			let alive = 0;
+			try {
+				qlWhmxScanOwners();
+				qlWhmxGuards.forEach(function (player) {
+					try {
+						if (!qlWhmxInCurrentMatch(player)) {
+							return;
+						}
+						if (!qlWhmxAliveNow(player)) {
+							dead = true;
+						} else {
+							guardAlive = true;
+						}
+					} catch (e) {}
+				});
+				if (Array.isArray(game.players)) {
+					alive = game.players.filter(function (player) {
+						return qlWhmxAliveNow(player);
+					}).length;
+				}
+			} catch (e) {}
+			//秋礼被判死，或场上只剩秋礼和对手却被判负结算：都先救回来并取消结束
+			if (dead || (guardAlive && alive > 1 && alive <= 2)) {
+				//保护对象被“点死”导致的结算：先救回来，然后取消这次结束
+				qlWhmxGuards.forEach(function (player) {
+					try {
+						qlWhmxKeepAlive(player);
+					} catch (e) {}
+				});
+				return;
+			}
+			return originOver.apply(this, arguments);
+		};
+		over._qlWhmxPatched = true;
+		game.over = over;
+	} catch (e) {}
+}
+
+function qlWhmxPatchCheckResult() {
+	try {
+		if (typeof game.checkResult != "function" || game.checkResult._qlWhmxPatched) {
+			return;
+		}
+		const originCheck = game.checkResult;
+		const check = function () {
+			qlWhmxScanOwners();
+			qlWhmxGuards.forEach(function (player) {
+				try {
+					qlWhmxKeepAlive(player);
+				} catch (e) {}
+			});
+			return originCheck.apply(this, arguments);
+		};
+		check._qlWhmxPatched = true;
+		game.checkResult = check;
+	} catch (e) {}
+}
+
+//玩家初始化时就装保护：对手可能抢在 enterGame 之前动手，只靠技能触发会晚一步
+function qlWhmxPatchInit() {
+	try {
+		const proto = lib.element.Player.prototype;
+		if (!proto || typeof proto.init != "function" || proto.init._qlWhmxInitPatched) {
+			return;
+		}
+		const originInit = proto.init;
+		const init = function () {
+			const result = originInit.apply(this, arguments);
+			try {
+				if (qlWhmxIsOwner(this)) {
+					qlWhmxInstall(this);
+				}
+				qlWhmxPatchArrays();
+			} catch (e) {}
+			return result;
+		};
+		init._qlWhmxInitPatched = true;
+		proto.init = init;
+	} catch (e) {}
+}
+
+//开局入口：模式可能覆盖 Player.prototype（含 init），进 start 前再补一次拦截
+function qlWhmxPatchStart() {
+	try {
+		if (typeof game.start != "function" || game.start._qlWhmxPatched) {
+			return;
+		}
+	const originStart = game.start;
+		const start = function () {
+			try {
+				qlWhmxPatch();
+				qlWhmxPatchArrays();
+			} catch (e) {}
+			const result = originStart.apply(this, arguments);
+			try {
+				qlWhmxPatchArrays();
+				qlWhmxScanOwners();
+			} catch (e) {}
+			return result;
+		};
+		start._qlWhmxPatched = true;
+		game.start = start;
+	} catch (e) {}
+}
+
+//每轮兜底扫描：只要场上是秋礼，就补上保护（不依赖技能是否触发过）
+function qlWhmxScanOwners() {
+	const pools = [];
+	if (Array.isArray(game.players)) {
+		pools.push(game.players);
+	}
+	if (Array.isArray(game.dead)) {
+		pools.push(game.dead);
+	}
+	for (const pool of pools) {
+		for (const player of pool) {
+			try {
+				if (player && !player._qlWhmxUndying && qlWhmxIsOwner(player)) {
+					qlWhmxInstall(player);
+				}
+			} catch (e) {}
+		}
+	}
+	//对手可能整体替换 game.players，这里按玩家表再兜一遍
+	try {
+		if (lib.playerOL) {
+			for (const id in lib.playerOL) {
+				const player = lib.playerOL[id];
+				if (player && !player._qlWhmxUndying && qlWhmxIsOwner(player)) {
+					qlWhmxInstall(player);
+				}
+			}
 		}
 	} catch (e) {}
 }
@@ -1214,27 +1742,124 @@ function qlWhmxPatchArrays() {
 			};
 			players._qlWhmxRemove = true;
 		}
+		//拒绝把已被秋礼处决的人重新塞回存活列表（防“假装无敌”的复活逻辑）
+		if (Array.isArray(players) && typeof players.push == "function" && !players._qlWhmxPushGuard) {
+			const originPush = players.push;
+			const filter = function (items) {
+				return items.filter(function (item) {
+					return !qlWhmxIsSlain(item);
+				});
+			};
+			players.push = function () {
+				return originPush.apply(this, filter(Array.prototype.slice.call(arguments)));
+			};
+			if (typeof players.add == "function") {
+				const originAdd = players.add;
+				players.add = function () {
+					return originAdd.apply(this, filter(Array.prototype.slice.call(arguments)));
+				};
+			}
+			if (typeof players.unshift == "function") {
+				const originUnshift = players.unshift;
+				players.unshift = function () {
+					return originUnshift.apply(this, filter(Array.prototype.slice.call(arguments)));
+				};
+			}
+			players._qlWhmxPushGuard = true;
+		}
+		//对方可能用 splice 直接把保护对象移出存活列表：存活人数一少就直接结算，必须当场插回
+		if (Array.isArray(players) && typeof players.splice == "function" && !players._qlWhmxSpliceGuard) {
+			const originSplice = players.splice;
+			players.splice = function () {
+				const kept = [];
+				try {
+					for (const item of this) {
+						if (qlWhmxIsGuard(item)) {
+							kept.push(item);
+						}
+					}
+				} catch (e) {}
+				const removed = originSplice.apply(this, arguments);
+				for (const item of kept) {
+					if (this.indexOf(item) < 0) {
+						const seat = typeof item._qlWhmxSeat == "number" && item._qlWhmxSeat >= 0 ? item._qlWhmxSeat : 0;
+						Array.prototype.splice.call(this, Math.min(seat, this.length), 0, item);
+					}
+				}
+				return removed;
+			};
+			for (const name of ["pop", "shift"]) {
+				const originMethod = players[name];
+				if (typeof originMethod != "function") {
+					continue;
+				}
+				players[name] = function () {
+					const result = originMethod.apply(this, arguments);
+					if (qlWhmxIsGuard(result) && this.indexOf(result) < 0) {
+						const seat = typeof result._qlWhmxSeat == "number" && result._qlWhmxSeat >= 0 ? result._qlWhmxSeat : 0;
+						Array.prototype.splice.call(this, Math.min(seat, this.length), 0, result);
+					}
+					return result;
+				};
+			}
+			players._qlWhmxSpliceGuard = true;
+		}
 	} catch (e) {}
 	try {
 		const dead = game.dead;
 		if (Array.isArray(dead) && !dead._qlWhmxPush && typeof dead.push == "function") {
 			const originPush = dead.push;
-			dead.push = function () {
-				const items = Array.prototype.slice.call(arguments).filter(function (item) {
-					return !qlWhmxIsGuard(item);
+			const filterDead = function (self, items) {
+				return items.filter(function (item) {
+					if (qlWhmxIsGuard(item)) {
+						return false;
+					}
+					//被处决者允许留在死亡列表，但不能重复出现
+					if (qlWhmxIsSlain(item) && self.indexOf(item) >= 0) {
+						return false;
+					}
+					return true;
 				});
-				return originPush.apply(this, items);
+			};
+			dead.push = function () {
+				return originPush.apply(this, filterDead(this, Array.prototype.slice.call(arguments)));
 			};
 			if (typeof dead.add == "function") {
 				const originAdd = dead.add;
 				dead.add = function () {
-					const items = Array.prototype.slice.call(arguments).filter(function (item) {
-						return !qlWhmxIsGuard(item);
-					});
-					return originAdd.apply(this, items);
+					return originAdd.apply(this, filterDead(this, Array.prototype.slice.call(arguments)));
 				};
 			}
 			dead._qlWhmxPush = true;
+		}
+		//对方可能用 splice / remove 从死亡名单里“捞人”，被处决者必须立刻回到死亡列表
+		if (Array.isArray(dead) && typeof dead.splice == "function" && !dead._qlWhmxSpliceGuard) {
+			const originSplice = dead.splice;
+			dead.splice = function () {
+				const removed = originSplice.apply(this, arguments);
+				try {
+					for (const item of removed) {
+						if (qlWhmxIsSlain(item) && this.indexOf(item) < 0) {
+							Array.prototype.push.call(this, item);
+						}
+					}
+				} catch (e) {}
+				return removed;
+			};
+			dead._qlWhmxSpliceGuard = true;
+		}
+		if (Array.isArray(dead) && typeof dead.remove == "function" && !dead._qlWhmxRemoveGuard) {
+			const originRemove = dead.remove;
+			dead.remove = function (item) {
+				const result = originRemove.apply(this, arguments);
+				try {
+					if (qlWhmxIsSlain(item) && this.indexOf(item) < 0) {
+						Array.prototype.push.call(this, item);
+					}
+				} catch (e) {}
+				return result;
+			};
+			dead._qlWhmxRemoveGuard = true;
 		}
 	} catch (e) {}
 }
@@ -1243,6 +1868,10 @@ function qlWhmxPatchArrays() {
 function qlWhmxRefresh(player) {
 	if (!player || !player._qlWhmxUndying) {
 		return;
+	}
+	qlWhmxStripOwnWrappers(player);
+	if (!player._qlWhmxSkillsGuard && Array.isArray(player.skills)) {
+		qlWhmxGuardSkills(player);
 	}
 	let needFix = false;
 	const snapshot = player._qlWhmxSkills;
@@ -1254,11 +1883,9 @@ function qlWhmxRefresh(player) {
 			}
 		}
 	}
-	try {
-		if (player.classList.contains("dead")) {
-			needFix = true;
-		}
-	} catch (e) {}
+	if (qlWhmxHasClass(player, "dead")) {
+		needFix = true;
+	}
 	if (typeof player.hp == "number" && player.hp <= 0) {
 		needFix = true;
 	}
@@ -1276,9 +1903,21 @@ function qlWhmxRefresh(player) {
 			if (typeof target.hp == "number" && target.hp <= 0) {
 				target.hp = 1;
 			}
-			target.classList.remove("dead");
-			target.classList.remove("turnedover");
-			target.classList.remove("out");
+			try {
+				const descriptor = typeof Element != "undefined" && Element.prototype ? Object.getOwnPropertyDescriptor(Element.prototype, "classList") : null;
+				const list = descriptor && typeof descriptor.get == "function" ? descriptor.get.call(target) : target.classList;
+				if (list) {
+					if (list.contains("dead")) {
+						list.remove("dead");
+					}
+					if (list.contains("turnedover")) {
+						list.remove("turnedover");
+					}
+					if (list.contains("out")) {
+						list.remove("out");
+					}
+				}
+			} catch (e) {}
 			if (target.node) {
 				if (target.node.hp) {
 					target.node.hp.show();
@@ -1300,7 +1939,7 @@ function qlWhmxRefresh(player) {
 			game.dead.splice(game.dead.indexOf(player), 1);
 		}
 	} catch (e) {}
-	if (game.players && game.players.indexOf(player) < 0) {
+	if (game.players && game.players.indexOf(player) < 0 && qlWhmxInGame(player)) {
 		const seat = typeof player._qlWhmxSeat == "number" && player._qlWhmxSeat >= 0 ? player._qlWhmxSeat : game.players.length;
 		game.players.splice(Math.min(seat, game.players.length), 0, player);
 		qlWhmxFixLinks(player);
@@ -1349,6 +1988,9 @@ function qlWhmxRelease(player) {
 function qlWhmxTick() {
 	qlWhmxPatch();
 	qlWhmxPatchArrays();
+	qlWhmxScanOwners();
+	qlWhmxSyncSlainSet();
+	qlWhmxTickSlains();
 	if (!qlWhmxGuards.size) {
 		return;
 	}
@@ -1375,18 +2017,20 @@ function qlWhmxTick() {
 
 //给技能持有者安装保护
 game.qlWhmxGuard = function (player) {
-	if (!player || player._qlWhmxUndying) {
+	if (!player) {
 		return player;
 	}
-	player._qlWhmxUndying = true;
-	player._qlWhmxSeat = Array.isArray(game.players) ? game.players.indexOf(player) : -1;
-	player._qlWhmxName = player.name1 || player.name;
-	qlWhmxGuards.add(player);
-	qlWhmxGuardSkills(player);
+	if (player._qlWhmxSlain) {
+		qlWhmxClearSlain(player);
+	}
+	const first = !player._qlWhmxUndying;
+	qlWhmxInstall(player);
 	qlWhmxKeepAlive(player);
 	qlWhmxPatch();
 	qlWhmxPatchArrays();
-	game.log(player, "获得了绝对保护");
+	if (first) {
+		game.log(player, "获得了绝对保护");
+	}
 	return player;
 };
 
@@ -1397,14 +2041,35 @@ game.qlWhmxKill = async function (target, source) {
 	if (!target || qlWhmxIsGuard(target)) {
 		return false;
 	}
+	//先打上“已被秋礼处决”的标记，之后任何复活/捞人逻辑都会被顶回去
+	qlWhmxMarkSlain(target);
+	qlWhmxStripOwnWrappers(target);
 	game.broadcastAll(function (target) {
 		try {
-			target.classList.add("dead");
+			target._qlWhmxSlain = true;
+			target._qlWhmxSlainName = target.name1 || target.name;
+			target._qlWhmxSlainAt = Date.now();
+			target._qlWhmxSlainRound = typeof game.roundNumber == "number" ? game.roundNumber : null;
+		} catch (e) {}
+		try {
+			const descriptor = typeof Element != "undefined" && Element.prototype ? Object.getOwnPropertyDescriptor(Element.prototype, "classList") : null;
+			const list = descriptor && typeof descriptor.get == "function" ? descriptor.get.call(target) : target.classList;
+			if (list) {
+				if (!list.contains("dead")) {
+					list.add("dead");
+				}
+				if (list.contains("turnedover")) {
+					list.remove("turnedover");
+				}
+				if (list.contains("out")) {
+					list.remove("out");
+				}
+			}
+		} catch (e) {}
+		try {
 			if (typeof target.removeLink == "function") {
 				target.removeLink();
 			}
-			target.classList.remove("turnedover");
-			target.classList.remove("out");
 			if (target.node) {
 				if (target.node.count) {
 					target.node.count.innerHTML = "0";
@@ -1423,11 +2088,16 @@ game.qlWhmxKill = async function (target, source) {
 				target.previous.next = target.next;
 				target.next.previous = target.previous;
 			}
-			if (game.players) {
-				game.players.remove(target);
+			//用原生数组方法，绕开任何一方对 players / dead 的方法改写
+			if (Array.isArray(game.players)) {
+				let index = game.players.indexOf(target);
+				while (index >= 0) {
+					Array.prototype.splice.call(game.players, index, 1);
+					index = game.players.indexOf(target);
+				}
 			}
-			if (game.dead && !game.dead.includes(target)) {
-				game.dead.push(target);
+			if (Array.isArray(game.dead) && game.dead.indexOf(target) < 0) {
+				Array.prototype.push.call(game.dead, target);
 			}
 			if (_status.dying) {
 				_status.dying.remove(target);
@@ -1440,6 +2110,22 @@ game.qlWhmxKill = async function (target, source) {
 			console.error("五花米线：强制死亡同步失败", e);
 		}
 	}, target);
+	//本地再兜一次，避免广播实现差异导致主机状态没有落地
+	try {
+		if (Array.isArray(game.players)) {
+			let index = game.players.indexOf(target);
+			while (index >= 0) {
+				Array.prototype.splice.call(game.players, index, 1);
+				index = game.players.indexOf(target);
+			}
+		}
+		if (Array.isArray(game.dead) && game.dead.indexOf(target) < 0) {
+			Array.prototype.push.call(game.dead, target);
+		}
+		if (typeof target.hp == "number") {
+			target.hp = 0;
+		}
+	} catch (e) {}
 	try {
 		if (typeof game.log == "function") {
 			game.log(target, "被", source || "秋礼", "令其立即死亡");

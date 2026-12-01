@@ -10,6 +10,7 @@ const characters = {
         group: "ql_door",
         hp: 3,
         skills: ["ql_shuhun", "ql_shiyou"],
+        img: "extension/五花米线/skin/ql_duanyuyan.jpg",
     },
     ql_jiangzhi: {
         sex: "female",
@@ -203,6 +204,20 @@ const characters = {
         group: "ql_door",
         hp: 4,
         skills: ["ql_lintie", "ql_bianzhuang"],
+    },
+    ql_wenshuqi: {
+        sex: "female",
+        group: "ql_door",
+        hp: 3,
+        skills: ["ql_saoge"],
+        img: "extension/五花米线/skin/ql_wenshuqi.jpg",
+    },
+    ql_gulie: {
+        sex: "male",
+        group: "ql_door",
+        hp: 4,
+        skills: ["ql_minggu", "ql_leijue"],
+        img: "extension/五花米线/skin/ql_gulie.jpg",
     },
 };
 

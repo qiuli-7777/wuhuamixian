@@ -206,5 +206,22 @@ const translates = {
     ql_bianzhuang_info: `觉醒技，你进入濒死状态时，增加一点体力上限并回复体力至上限，然后抽取十个男性角色，获得其中三个角色武将牌上全部技能和${get.poptip("ql_shulan")}并修改性别为“男”。`,
     ql_shulan: "书澜",
     ql_shulan_info: "锁定技，一名角色的结束阶段，你失去一个技能并弃置一名角色区域内至多你当前体力值张牌，然后你摸牌阶段摸牌数+1。你失去该技能后增加一点体力上限并回复一点体力，然后分配不同属性的伤害各一点。",
+    ql_wenshuqi: "温舒淇",
+    ql_saoge: "扫阁",
+    ql_saoge_info: "每轮开始时，你可以从牌堆中抽取至多五张牌名各不相同的牌，然后分配给场上角色。以此法获得牌的角色跳过其本轮前X个主要阶段（X为其以此法获得的牌数的一半，向上取整）。若你将全部牌分配给一名角色，你下一轮展示牌数-1。",
+    ql_saoge_skipJudge: "扫阁·判定",
+    ql_saoge_skipJudge_bg: "判",
+    ql_saoge_skipDraw: "扫阁·摸牌",
+    ql_saoge_skipDraw_bg: "摸",
+    ql_saoge_skipUse: "扫阁·出牌",
+    ql_saoge_skipUse_bg: "出",
+    ql_saoge_skipDiscard: "扫阁·弃牌",
+    ql_saoge_skipDiscard_bg: "弃",
+
+    ql_gulie: "顾烈",
+    ql_minggu: "鸣鼓",
+    ql_minggu_info: "你的主要阶段开始前，若你的①手牌数；②装备区牌数；③血量为全场最高或最低，你可以将该项调整至另一个极值且本回合不能以此法调整该项，然后跳过当前阶段。",
+    ql_leijue: "擂绝",
+    ql_leijue_info: "结束阶段，若你以〖鸣鼓〗调整过手牌数/装备区牌数/体力值，你可以令一名角色摸两张牌/移动场上一张牌/对一名角色造成一点伤害。",
 };
 export default translates;
