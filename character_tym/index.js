@@ -22,7 +22,10 @@ const characterPack = {
 		tym: characterSort,
 	},
 	characterSubstitute: {
-		
+		ql_baimei: [
+			["ql_baimei_sheng", []],
+			["ql_baimei_shuai", []],
+		],
 	},
 	characterFilter: { ...characterFilters },
 	characterTitle: { ...characterTitles },

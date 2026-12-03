@@ -219,6 +219,13 @@ const characters = {
         skills: ["ql_minggu", "ql_leijue"],
         img: "extension/五花米线/skin/ql_gulie.jpg",
     },
+    ql_baimei: {
+        sex: "female",
+        group: "ql_door",
+        hp: 4,
+        skills: ["ql_shengshuai", "ql_tonglue"],
+        img: "extension/五花米线/skin/ql_baimei_sheng.jpg",
+    },
 };
 
 export default characters;

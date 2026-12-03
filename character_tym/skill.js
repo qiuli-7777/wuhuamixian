@@ -1,139 +1,5 @@
 import { lib, game, ui, get, ai, _status } from "../../../noname.js";
 
-const qlSaogePhaseSkill = {
-    phaseJudge: "ql_saoge_skipJudge",
-    phaseDraw: "ql_saoge_skipDraw",
-    phaseUse: "ql_saoge_skipUse",
-    phaseDiscard: "ql_saoge_skipDiscard",
-};
-
-const qlMingguItemName = {
-    hand: "手牌数",
-    equip: "装备区牌数",
-    hp: "体力值",
-};
-
-function qlMingguValue(player, item) {
-    if (item == "hand") {
-        return player.countCards("h");
-    }
-    if (item == "equip") {
-        return player.countCards("e");
-    }
-    return player.hp;
-}
-
-//本回合已以〖鸣鼓〗调整过的项
-function qlMingguUsed(player) {
-    const record = player.storage && player.storage.ql_minggu;
-    if (!record || record.turn != player.phaseNumber) {
-        return [];
-    }
-    return record.items || [];
-}
-
-//牌堆与弃牌堆中可用于补足装备区空位的装备牌（按装备栏去重）
-function qlMingguEquipCards(player) {
-    const cards = [];
-    const subtypes = [];
-    const piles = [];
-    if (ui.cardPile) {
-        piles.push(ui.cardPile);
-    }
-    if (ui.discardPile) {
-        piles.push(ui.discardPile);
-    }
-    for (const pile of piles) {
-        for (const card of pile.childNodes || []) {
-            if (get.type(card) != "equip") {
-                continue;
-            }
-            const subtype = get.subtype(card);
-            if (!subtype || subtypes.includes(subtype)) {
-                continue;
-            }
-            if (player.countCards("e", (card2) => get.subtype(card2) == subtype)) {
-                continue;
-            }
-            subtypes.push(subtype);
-            cards.push(card);
-        }
-    }
-    return cards;
-}
-
-//当前可执行的调整项：处于全场极值，且能调整到另一个极值
-function qlMingguPlans(player) {
-    const used = qlMingguUsed(player);
-    const all = game.filterPlayer((current) => current.isAlive());
-    const plans = [];
-    for (const item of ["hand", "equip", "hp"]) {
-        if (used.includes(item)) {
-            continue;
-        }
-        const values = all.map((current) => qlMingguValue(current, item));
-        const max = Math.max(...values);
-        const min = Math.min(...values);
-        const cur = qlMingguValue(player, item);
-        if (cur != max && cur != min) {
-            continue;
-        }
-        const target = cur == max ? min : max;
-        if (target == cur) {
-            continue;
-        }
-        if (item == "hp") {
-            if (target < 1 || target > player.maxHp) {
-                continue;
-            }
-        } else if (item == "hand") {
-            if (target > cur && ((ui.cardPile && ui.cardPile.childNodes.length) || 0) < target - cur) {
-                continue;
-            }
-        } else if (item == "equip") {
-            if (target > cur && qlMingguEquipCards(player).length < target - cur) {
-                continue;
-            }
-        }
-        plans.push({ item, cur, target });
-    }
-    return plans;
-}
-
-//〖擂绝〗：本回合调整过的项，各自对应一项效果
-function qlLeijueEffects(player) {
-    const used = qlMingguUsed(player);
-    const effects = [];
-    if (used.includes("hand")) {
-        effects.push("hand");
-    }
-    if (used.includes("equip") && player.canMoveCard()) {
-        effects.push("equip");
-    }
-    if (used.includes("hp")) {
-        effects.push("hp");
-    }
-    return effects;
-}
-
-//让玩家自行决定置于牌堆顶的牌的顺序（列表从左到右即牌堆顶从上到下）
-async function qlPileOrder(player, cards, prompt) {
-    if (cards.length < 2) {
-        return cards;
-    }
-    const result = await player
-        .chooseToMove(`${prompt}（从左到右为牌堆顶从上到下）`, true)
-        .set("list", [["置于牌堆顶", cards.slice(0)]])
-        .set("processAI", (list) => {
-            return [list[0][1].slice(0).sort((a, b) => get.value(b, player) - get.value(a, player))];
-        })
-        .forResult();
-    if (result?.bool && result.moved?.[0]?.length == cards.length) {
-        return result.moved[0];
-    }
-    return cards;
-}
-
 /** *@type { importCharacterConfig['skill'] } */
 const skills = {
     //邱月蓉
@@ -264,6 +130,23 @@ const skills = {
             player: "phaseJieshuBegin",
         },
         onremove: true,
+        //让玩家自行决定置于牌堆顶的牌的顺序（列表从左到右即牌堆顶从上到下）
+        async pileOrder(player, cards, prompt) {
+            if (cards.length < 2) {
+                return cards;
+            }
+            const result = await player
+                .chooseToMove(`${prompt}（从左到右为牌堆顶从上到下）`, true)
+                .set("list", [["置于牌堆顶", cards.slice(0)]])
+                .set("processAI", (list) => {
+                    return [list[0][1].slice(0).sort((a, b) => get.value(b, player) - get.value(a, player))];
+                })
+                .forResult();
+            if (result?.bool && result.moved?.[0]?.length == cards.length) {
+                return result.moved[0];
+            }
+            return cards;
+        },
         async content(event, trigger, player) {
             await player.draw(game.countPlayer(), "bottom");
             const num = game.countPlayer2(target => {
@@ -281,7 +164,7 @@ const skills = {
             if (result?.bool && result?.cards?.length) {
                 const cards = result.cards;
                 player.markAuto("ql_shuhun", cards);
-                const order = cards.length > 1 ? await qlPileOrder(player, cards, "数魂：选择置于牌堆顶的牌") : cards;
+                const order = cards.length > 1 ? await get.info("ql_shuhun").pileOrder(player, cards, "数魂：选择置于牌堆顶的牌") : cards;
                 await player.lose(order, ui.cardPile, "insert");
             } else {
                 await player.loseHp();
@@ -338,7 +221,7 @@ const skills = {
                 if (cards2.length) {
                     const result2 = await player.chooseBool(`你可以将${get.translation(cards2)}置于牌堆顶`).forResult();
                     if (result2.bool) {
-                        const order = cards2.length > 1 ? await qlPileOrder(player, cards2, "师佑：选择置于牌堆顶的牌") : cards2;
+                        const order = cards2.length > 1 ? await get.info("ql_shuhun").pileOrder(player, cards2, "师佑：选择置于牌堆顶的牌") : cards2;
                         await game.cardsGotoPile(order.slice().reverse(), "insert");
                         game.log(player, "将", cards2, "置于了牌堆顶");
                     }
@@ -1728,7 +1611,7 @@ const skills = {
                     })
                     .forResult();
                 if (result2.index == 0) {
-                    await player.recover();
+                    await player.recover(1);
                 } else {
                     player.addSkill("ql_bingchuan_buff");
                     player.addMark("ql_bingchuan_buff", 1, false);
@@ -4735,7 +4618,7 @@ const skills = {
                 async content(event, trigger, player) {
                     player.removeSkill(event.name);
                     await player.gainMaxHp();
-                    await player.recover();
+                    await player.recover(1);
                     const natures = lib.inpile_nature.slice();
                     for (const nature of natures) {
                         const result = await player
@@ -4760,10 +4643,17 @@ const skills = {
     ql_saoge: {
         trigger: { global: "roundStart" },
         frequent: true,
+        //跳过各主要阶段时挂在头上的标记技
+        phaseSkill: {
+            phaseJudge: "ql_saoge_skipJudge",
+            phaseDraw: "ql_saoge_skipDraw",
+            phaseUse: "ql_saoge_skipUse",
+            phaseDiscard: "ql_saoge_skipDiscard",
+        },
         filter(event, player) {
             return !!(ui.cardPile && ui.cardPile.childNodes.length);
         },
-        async content(event, trigger, player) {
+        async cost(event, trigger, player) {
             if (!player.storage) {
                 player.storage = {};
             }
@@ -4779,15 +4669,21 @@ const skills = {
             for (let i = 1; i <= max; i++) {
                 controls.push(String(i));
             }
+            controls.push("取消");
             const result = await player
                 .chooseControl(controls)
                 .set("prompt", `扫阁：选择要从牌堆抽取的牌数（至多${max}张，牌名各不相同）`)
                 .set("ai", () => String(max))
                 .forResult();
-            if (!result || !result.control || result.control == "cancel2") {
+            const count = parseInt(result?.control);
+            if (!count || count < 1 || count > max) {
                 return;
             }
-            const count = parseInt(result.control);
+            event.result = { bool: true, cost_data: count };
+        },
+        async content(event, trigger, player) {
+            const storage = player.storage || (player.storage = {});
+            const count = event.cost_data;
             const drawn = [];
             for (const card of ui.cardPile.childNodes) {
                 if (drawn.length >= count) {
@@ -4871,7 +4767,7 @@ const skills = {
                     const phases = ["phaseJudge", "phaseDraw", "phaseUse", "phaseDiscard"].slice(0, x);
                     for (const phase of phases) {
                         source.skip(phase);
-                        source.markSkill(qlSaogePhaseSkill[phase]);
+                        source.markSkill(get.info("ql_saoge").phaseSkill[phase]);
                     }
                     source.storage.ql_saoge_skip = phases;
                     source.addTempSkill("ql_saoge_skip", "roundEnd");
@@ -4891,63 +4787,157 @@ const skills = {
                 storage.ql_saoge_penalty = { round: game.roundNumber + 1, value: 1 };
                 game.log(player, "将全部牌分配给了一名角色，其下一轮展示牌数-1");
             }
-        }
-    },
-    ql_saoge_skip: {
-        charlotte: true,
-        popup: false,
-        silent: true,
-        onremove(player) {
-            const phases = player.storage.ql_saoge_skip;
-            if (phases) {
-                for (const phase of phases) {
-                    player.unmarkSkill(qlSaogePhaseSkill[phase]);
-                    if (player.skipList) {
-                        player.skipList = player.skipList.filter((name) => name != phase);
+        },
+        subSkill: {
+            skip: {
+                charlotte: true,
+                popup: false,
+                silent: true,
+                onremove(player) {
+                    const phases = player.storage.ql_saoge_skip;
+                    if (phases) {
+                        const phaseSkill = get.info("ql_saoge").phaseSkill;
+                        for (const phase of phases) {
+                            player.unmarkSkill(phaseSkill[phase]);
+                            if (player.skipList) {
+                                player.skipList = player.skipList.filter((name) => name != phase);
+                            }
+                        }
                     }
-                }
-            }
-            delete player.storage.ql_saoge_skip;
-        },
-    },
-    ql_saoge_skipJudge: {
-        charlotte: true,
-        mark: true,
-        intro: {
-            content: "因〖扫阁〗跳过本轮的判定阶段",
-        },
-    },
-    ql_saoge_skipDraw: {
-        charlotte: true,
-        mark: true,
-        intro: {
-            content: "因〖扫阁〗跳过本轮的摸牌阶段",
-        },
-    },
-    ql_saoge_skipUse: {
-        charlotte: true,
-        mark: true,
-        intro: {
-            content: "因〖扫阁〗跳过本轮的出牌阶段",
-        },
-    },
-    ql_saoge_skipDiscard: {
-        charlotte: true,
-        mark: true,
-        intro: {
-            content: "因〖扫阁〗跳过本轮的弃牌阶段",
+                    delete player.storage.ql_saoge_skip;
+                },
+            },
+            skipJudge: {
+                charlotte: true,
+                mark: true,
+                intro: {
+                    content: "因〖扫阁〗跳过本轮的判定阶段",
+                },
+            },
+            skipDraw: {
+                charlotte: true,
+                mark: true,
+                intro: {
+                    content: "因〖扫阁〗跳过本轮的摸牌阶段",
+                },
+            },
+            skipUse: {
+                charlotte: true,
+                mark: true,
+                intro: {
+                    content: "因〖扫阁〗跳过本轮的出牌阶段",
+                },
+            },
+            skipDiscard: {
+                charlotte: true,
+                mark: true,
+                intro: {
+                    content: "因〖扫阁〗跳过本轮的弃牌阶段",
+                },
+            },
         },
     },
     //顾烈
     ql_minggu: {
         trigger: { player: ["phaseJudgeBefore", "phaseDrawBefore", "phaseUseBefore", "phaseDiscardBefore"] },
         frequent: true,
-        filter(event, player) {
-            return qlMingguPlans(player).length > 0;
+        //三项调整对应的显示名
+        itemName: {
+            hand: "手牌数",
+            equip: "装备区牌数",
+            hp: "体力值",
         },
-        async content(event, trigger, player) {
-            const plans = qlMingguPlans(player);
-            const controls = plans.map((plan) => `${qlMingguItemName[plan.item]}（${plan.cur}→${plan.target}）`);
+        itemValue(player, item) {
+            if (item == "hand") {
+                return player.countCards("h");
+            }
+            if (item == "equip") {
+                return player.countCards("e");
+            }
+            return player.hp;
+        },
+        //本回合已以〖鸣鼓〗调整过的项
+        usedItems(player) {
+            const record = player.storage && player.storage.ql_minggu;
+            if (!record || record.turn != player.phaseNumber) {
+                return [];
+            }
+            return record.items || [];
+        },
+        //牌堆与弃牌堆中可用于补足装备区空位的装备牌（按装备栏去重）
+        equipCards(player) {
+            const cards = [];
+            const subtypes = [];
+            const piles = [];
+            if (ui.cardPile) {
+                piles.push(ui.cardPile);
+            }
+            if (ui.discardPile) {
+                piles.push(ui.discardPile);
+            }
+            for (const pile of piles) {
+                for (const card of pile.childNodes || []) {
+                    if (get.type(card) != "equip") {
+                        continue;
+                    }
+                    const subtype = get.subtype(card);
+                    if (!subtype || subtypes.includes(subtype)) {
+                        continue;
+                    }
+                    if (player.countCards("e", (card2) => get.subtype(card2) == subtype)) {
+                        continue;
+                    }
+                    subtypes.push(subtype);
+                    cards.push(card);
+                }
+            }
+            return cards;
+        },
+        //当前可执行的调整项：处于全场极值，且能调整到另一个极值
+        plans(player) {
+            const skill = get.info("ql_minggu");
+            const used = skill.usedItems(player);
+            const all = game.filterPlayer((current) => current.isAlive());
+            const plans = [];
+            for (const item of ["hand", "equip", "hp"]) {
+                if (used.includes(item)) {
+                    continue;
+                }
+                const values = all.map((current) => skill.itemValue(current, item));
+                const max = Math.max(...values);
+                const min = Math.min(...values);
+                const cur = skill.itemValue(player, item);
+                if (cur != max && cur != min) {
+                    continue;
+                }
+                const target = cur == max ? min : max;
+                if (target == cur) {
+                    continue;
+                }
+                if (item == "hp") {
+                    if (target < 1 || target > player.maxHp) {
+                        continue;
+                    }
+                } else if (item == "hand") {
+                    if (target > cur && ((ui.cardPile && ui.cardPile.childNodes.length) || 0) < target - cur) {
+                        continue;
+                    }
+                } else if (item == "equip") {
+                    if (target > cur && skill.equipCards(player).length < target - cur) {
+                        continue;
+                    }
+                }
+                plans.push({ item, cur, target });
+            }
+            return plans;
+        },
+        filter(event, player) {
+            return get.info("ql_minggu").plans(player).length > 0;
+        },
+        async cost(event, trigger, player) {
+            const skill = get.info("ql_minggu");
+            const plans = skill.plans(player);
+            const controls = plans.map((plan) => `${skill.itemName[plan.item]}（${plan.cur}→${plan.target}）`);
             controls.push("取消");
             const result = await player
                 .chooseControl(controls)
@@ -4976,11 +4966,18 @@ const skills = {
                     return controls[best];
                 })
                 .forResult();
-            const index = controls.indexOf(result.control);
+            const index = controls.indexOf(result?.control);
             if (index < 0 || index >= plans.length) {
                 return;
             }
-            const plan = plans[index];
+            event.result = { bool: true, cost_data: plans[index].item };
+        },
+        async content(event, trigger, player) {
+            const skill = get.info("ql_minggu");
+            const plan = skill.plans(player).find((plan) => plan.item == event.cost_data);
+            if (!plan) {
+                return;
+            }
             if (plan.item == "hand") {
                 if (plan.target > plan.cur) {
                     await player.draw(plan.target - plan.cur);
@@ -4990,7 +4987,7 @@ const skills = {
             } else if (plan.item == "equip") {
                 if (plan.target > plan.cur) {
                     for (let i = 0; i < plan.target - plan.cur; i++) {
-                        const cards = qlMingguEquipCards(player);
+                        const cards = skill.equipCards(player);
                         if (!cards.length) {
                             break;
                         }
@@ -5010,20 +5007,32 @@ const skills = {
                 player.storage.ql_minggu = { turn: player.phaseNumber, items: [] };
             }
             player.storage.ql_minggu.items.push(plan.item);
-            game.log(
-                player,
-                `将${qlMingguItemName[plan.item]}调整至${plan.target}，并跳过了${get.translation(trigger.name)}`
-            );
+            game.log(player, `将${skill.itemName[plan.item]}调整至${plan.target}，并跳过了${get.translation(trigger.name)}`);
             trigger.cancel();
         },
     },
     ql_leijue: {
         trigger: { player: "phaseJieshuBegin" },
+        //本回合以〖鸣鼓〗调整过的项，各自对应一项效果
+        effects(player) {
+            const used = get.info("ql_minggu").usedItems(player);
+            const effects = [];
+            if (used.includes("hand")) {
+                effects.push("hand");
+            }
+            if (used.includes("equip") && player.canMoveCard()) {
+                effects.push("equip");
+            }
+            if (used.includes("hp")) {
+                effects.push("hp");
+            }
+            return effects;
+        },
         filter(event, player) {
-            return qlLeijueEffects(player).length > 0;
+            return get.info("ql_leijue").effects(player).length > 0;
         },
         async content(event, trigger, player) {
-            const effects = qlLeijueEffects(player);
+            const effects = get.info("ql_leijue").effects(player);
             for (const item of effects) {
                 if (item == "hand") {
                     const result = await player
@@ -5051,6 +5060,87 @@ const skills = {
                     player.line(target, "red");
                     await target.damage(1, player, "nocard");
                 }
+            }
+        },
+    },
+    //白玫
+    ql_shengshuai: {
+        trigger: { player: "phaseZhunbeiBegin" },
+        mark: true,
+        forced: true,
+        intro: {
+            content(storage, player) {
+                return storage == "shuai" ? "当前处于【衰腐】" : "当前处于【盛放】";
+            },
+        },
+        //盛放=sheng，衰腐=shuai
+        state(player) {
+            return player.storage.ql_shengshuai == "shuai" ? "shuai" : "sheng";
+        },
+        //切换状态，同时换原画
+        switchState(player, state) {
+            player.storage.ql_shengshuai = state;
+            player.markSkill("ql_shengshuai", true);
+            player.changeSkinByName(state == "shuai" ? "ql_baimei_shuai" : "ql_baimei_sheng");
+            game.log(player, `切换至${state == "shuai" ? "【衰腐】" : "【盛放】"}`);
+        },
+        async content(event, trigger, player) {
+            const skill = get.info("ql_shengshuai");
+            const result = await player
+                .chooseButton([[[["damage", "造成伤害"], ["recover", "回复体力"]], "textbutton"]], true)
+                .set("prompt", "盛衰：选择一项")
+                .set("ai", (button) => {
+                    if (button.link == "recover") {
+                        return player.isDamaged() ? 1 : 0;
+                    }
+                    return player.isDamaged() ? 0 : 1;
+                })
+                .forResult();
+            const choice = result.links[0];
+            if (choice == "recover") {
+                await player.recover(1);
+                skill.switchState(player, "sheng");
+                return;
+            }
+            if (choice != "damage") {
+                return;
+            }
+            const result2 = await player
+                .chooseTarget("盛衰：对一名角色造成一点伤害")
+                .set("ai", (target) => -get.attitude(player, target))
+                .forResult();
+            if (result2?.bool && result2.targets?.length) {
+                const target = result2.targets[0];
+                player.line(target, "red");
+                await target.damage(1, player, "nocard");
+            }
+            skill.switchState(player, "shuai");
+        },
+    },
+    ql_tonglue: {
+        trigger: { player: "useCard" },
+        usable: 1,
+        filter(event, player) {
+            if (get.info("ql_shengshuai").state(player) == "sheng") {
+                return true;
+            }
+            const type = get.type(event.card);
+            return type == "basic" || type == "trick";
+        },
+        async cost(event, trigger, player) {
+            const state = get.info("ql_shengshuai").state(player);
+            const result = await player.chooseBool(`同略：是否${state == "sheng" ? "摸两张牌" : "令此牌额外结算一次"}？`).forResult();
+            if (result?.bool) {
+                event.result = { bool: true, cost_data: state };
+            }
+        },
+        async content(event, trigger, player) {
+            if (event.cost_data == "sheng") {
+                game.log(player, "因〖同略〗摸了", "#y2", "张牌");
+                await player.draw(2);
+            } else {
+                game.log(trigger.card, "因〖同略〗额外结算一次");
+                trigger.effectCount += 1;
             }
         },
     },
