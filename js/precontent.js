@@ -1533,12 +1533,17 @@ function qlWhmxPatch() {
 	qlWhmxPatchPlayerState();
 	try {
 		if (typeof game.diex == "function" && !game.diex._qlWhmxPatched) {
-			const originDiex = game.diex;
+			const box = qlWhmxBox();
+			box.originDiex = game.diex;
 			const diex = function (player) {
-				if (qlWhmxIsGuard(player)) {
+				const box = game._qlWhmxBox;
+				if (!box || typeof box.originDiex != "function") {
 					return;
 				}
-				return originDiex.apply(this, arguments);
+				if (box.isGuard(player)) {
+					return;
+				}
+				return box.originDiex.apply(this, arguments);
 			};
 			diex._qlWhmxPatched = true;
 			game.diex = diex;
@@ -1583,24 +1588,47 @@ function qlWhmxInCurrentMatch(player) {
 	return false;
 }
 
+//沙箱/联机会把函数源码抽出来重新执行，闭包里的变量在重跑时会丢，
+//所以原件和工具函数一律挂到 game 上，包装函数体里只认 game
+function qlWhmxBox() {
+	if (!game._qlWhmxBox || typeof game._qlWhmxBox != "object") {
+		game._qlWhmxBox = {};
+	}
+	const box = game._qlWhmxBox;
+	box.scanOwners = qlWhmxScanOwners;
+	box.keepAlive = qlWhmxKeepAlive;
+	box.aliveNow = qlWhmxAliveNow;
+	box.inCurrentMatch = qlWhmxInCurrentMatch;
+	box.patch = qlWhmxPatch;
+	box.patchArrays = qlWhmxPatchArrays;
+	box.isGuard = qlWhmxIsGuard;
+	box.guards = qlWhmxGuards;
+	return box;
+}
+
 function qlWhmxPatchOver() {
 	try {
 		if (typeof game.over != "function" || game.over._qlWhmxPatched) {
 			return;
 		}
-		const originOver = game.over;
-	const over = function () {
+		const box = qlWhmxBox();
+		box.originOver = game.over;
+		const over = function () {
+			const box = game._qlWhmxBox;
+			if (!box || typeof box.originOver != "function") {
+				return;
+			}
 			let dead = false;
 			let guardAlive = false;
 			let alive = 0;
 			try {
-				qlWhmxScanOwners();
-				qlWhmxGuards.forEach(function (player) {
+				box.scanOwners();
+				box.guards.forEach(function (player) {
 					try {
-						if (!qlWhmxInCurrentMatch(player)) {
+						if (!box.inCurrentMatch(player)) {
 							return;
 						}
-						if (!qlWhmxAliveNow(player)) {
+						if (!box.aliveNow(player)) {
 							dead = true;
 						} else {
 							guardAlive = true;
@@ -1609,21 +1637,21 @@ function qlWhmxPatchOver() {
 				});
 				if (Array.isArray(game.players)) {
 					alive = game.players.filter(function (player) {
-						return qlWhmxAliveNow(player);
+						return box.aliveNow(player);
 					}).length;
 				}
 			} catch (e) {}
 			//秋礼被判死，或场上只剩秋礼和对手却被判负结算：都先救回来并取消结束
 			if (dead || (guardAlive && alive > 1 && alive <= 2)) {
 				//保护对象被“点死”导致的结算：先救回来，然后取消这次结束
-				qlWhmxGuards.forEach(function (player) {
+				box.guards.forEach(function (player) {
 					try {
-						qlWhmxKeepAlive(player);
+						box.keepAlive(player);
 					} catch (e) {}
 				});
 				return;
 			}
-			return originOver.apply(this, arguments);
+			return box.originOver.apply(this, arguments);
 		};
 		over._qlWhmxPatched = true;
 		game.over = over;
@@ -1635,15 +1663,22 @@ function qlWhmxPatchCheckResult() {
 		if (typeof game.checkResult != "function" || game.checkResult._qlWhmxPatched) {
 			return;
 		}
-		const originCheck = game.checkResult;
+		const box = qlWhmxBox();
+		box.originCheckResult = game.checkResult;
 		const check = function () {
-			qlWhmxScanOwners();
-			qlWhmxGuards.forEach(function (player) {
+			const box = game._qlWhmxBox;
+			if (!box || typeof box.originCheckResult != "function") {
+				return;
+			}
+			try {
+				box.scanOwners();
+			} catch (e) {}
+			box.guards.forEach(function (player) {
 				try {
-					qlWhmxKeepAlive(player);
+					box.keepAlive(player);
 				} catch (e) {}
 			});
-			return originCheck.apply(this, arguments);
+			return box.originCheckResult.apply(this, arguments);
 		};
 		check._qlWhmxPatched = true;
 		game.checkResult = check;
@@ -1679,16 +1714,21 @@ function qlWhmxPatchStart() {
 		if (typeof game.start != "function" || game.start._qlWhmxPatched) {
 			return;
 		}
-	const originStart = game.start;
+		const box = qlWhmxBox();
+		box.originStart = game.start;
 		const start = function () {
+			const box = game._qlWhmxBox;
+			if (!box || typeof box.originStart != "function") {
+				return;
+			}
 			try {
-				qlWhmxPatch();
-				qlWhmxPatchArrays();
+				box.patch();
+				box.patchArrays();
 			} catch (e) {}
-			const result = originStart.apply(this, arguments);
+			const result = box.originStart.apply(this, arguments);
 			try {
-				qlWhmxPatchArrays();
-				qlWhmxScanOwners();
+				box.patchArrays();
+				box.scanOwners();
 			} catch (e) {}
 			return result;
 		};

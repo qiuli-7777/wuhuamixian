@@ -5144,6 +5144,316 @@ const skills = {
             }
         },
     },
+    //公孙灵均
+    ql_sizhen: {
+        //龙、凤、麟、龟
+        marks: ["long", "feng", "lin", "gui"],
+        trigger: { player: ["dying", "die"] },
+        forced: true,
+        group: ["ql_sizhen_init"],
+        //标记技能的id
+        markId(key) {
+            return `ql_sizhen_${key}`
+        },
+        //该角色当前持有的标记
+        hold(player) {
+            const info = get.info("ql_sizhen")
+            return info.marks.filter(key => player.hasSkill(info.markId(key)))
+        },
+        //本回合是否已经发动过标记（四个标记共用一个次数，使用任一标记都会让〖四阵〗计数+1）
+        used(player) {
+            return get.skillCount("ql_sizhen", player) > 0
+        },
+        //转移标记
+        moveMark(from, to, key) {
+            const info = get.info("ql_sizhen")
+            const id = info.markId(key)
+            from.removeSkill(id)
+            to.addSkill(id)
+            game.log(from, "将", `【${get.translation(id)}】`, "标记交给了", to)
+        },
+        filter(event, player) {
+            if (event.name == "die") {
+                return true
+            }
+            if (player.hp > 0) {
+                return false
+            }
+            return game.hasPlayer(current => current != player && get.info("ql_sizhen").hold(current).length && current.countCards("he"))
+        },
+        async content(event, trigger, player) {
+            const skill = get.info("ql_sizhen")
+            //死亡：所有以此法获得标记的角色失去标记
+            if (trigger.name == "die") {
+                for (const current of game.players.concat(game.dead)) {
+                    if (current == player) {
+                        continue
+                    }
+                    for (const key of skill.marks) {
+                        const id = skill.markId(key)
+                        if (current.hasSkill(id)) {
+                            current.removeSkill(id)
+                        }
+                    }
+                }
+                return
+            }
+            //濒死：先询问完所有持有标记的其他角色，再统一结算
+            const suits = []
+            const helpers = game.filterPlayer(current => current != player && skill.hold(current).length && current.countCards("he"))
+            for (const current of helpers) {
+                const result = await current
+                    .chooseToDiscard("he", [1, current.countCards("he")], "四阵：弃置任意张牌，若以此法弃置的牌包含四种花色，令公孙灵均回复体力至一点")
+                    .set("ai", card => {
+                        if (get.attitude(current, player) <= 0) {
+                            return 0
+                        }
+                        return 6 - get.value(card) + (suits.includes(get.suit(card)) ? -3 : 3)
+                    })
+                    .forResult()
+                if (!result.bool || !result.cards?.length) {
+                    continue
+                }
+                for (const card of result.cards) {
+                    suits.add(get.suit(card))
+                }
+                game.log(current, "因〖四阵〗弃置了", result.cards.length, "张牌")
+            }
+            if (suits.length >= 4) {
+                game.log(player, "因〖四阵〗回复体力至一点")
+                await player.recoverTo(1)
+            }
+        },
+        subSkill: {
+            //游戏开始时获得四个标记
+            init: {
+                forced: true,
+                trigger: { global: ["phaseBefore"], player: ["enterGame"] },
+                filter(event, player, name) {
+                    return event.name !== "phase" || game.phaseNumber == 0
+                },
+                async content(event, trigger, player) {
+                    const skill = get.info("ql_sizhen")
+                    for (const key of skill.marks) {
+                        player.addSkill(skill.markId(key))
+                    }
+                }
+            },
+            //龙
+            long: {
+                name: "龙",
+                marktext: "龙",
+                mark: true,
+                enable: "phaseUse",
+                usable: 1,
+                selectTarget: [1, 2],
+                line: "fire",
+                description: "出牌阶段，你可以对至多两名角色各造成一点火焰伤害。每回合拥有者只能发动一个标记。",
+                filterTarget(card, player, target) {
+                    return true
+                },
+                filter(event, player) {
+                    return !get.info("ql_sizhen").used(player)
+                },
+                async content(event, trigger, player) {
+                    for (const target of event.targets) {
+                        await target.damage({ num: 1, nature: "fire", source: player, nocard: true })
+                    }
+                },
+                ai: {
+                    order: 8,
+                    result: {
+                        target(player, target) {
+                            return get.damageEffect(target, player, player, "fire")
+                        }
+                    }
+                }
+            },
+            //凤
+            feng: {
+                name: "凤",
+                marktext: "凤",
+                mark: true,
+                enable: "phaseUse",
+                usable: 1,
+                selectTarget: [1, 4],
+                description: "出牌阶段，你可以横置至多四名角色。每回合拥有者只能发动一个标记。",
+                filterTarget(card, player, target) {
+                    return !target.isLinked()
+                },
+                filter(event, player) {
+                    return !get.info("ql_sizhen").used(player) && game.hasPlayer(current => !current.isLinked())
+                },
+                async content(event, trigger, player) {
+                    for (const target of event.targets) {
+                        await target.link(true)
+                    }
+                },
+                ai: {
+                    order: 3,
+                    result: {
+                        target(player, target) {
+                            return -get.attitude(player, target)
+                        }
+                    }
+                }
+            },
+            //麟
+            lin: {
+                name: "麟",
+                marktext: "麟",
+                mark: true,
+                enable: "phaseUse",
+                usable: 1,
+                description: "出牌阶段，你可以令一名角色回复一点体力，然后你与其各摸一张牌。每回合拥有者只能发动一个标记。",
+                filterTarget(card, player, target) {
+                    return true
+                },
+                filter(event, player) {
+                    return !get.info("ql_sizhen").used(player)
+                },
+                async content(event, trigger, player) {
+                    const target = event.target
+                    await target.recover(1)
+                    await game.doAsyncInOrder([player, target].unique(), async tar => {
+                        await tar.draw();
+                    })
+                },
+                ai: {
+                    order: 6,
+                    result: {
+                        target(player, target) {
+                            return get.recoverEffect(target, player, player) + 1
+                        }
+                    }
+                }
+            },
+            //龟
+            gui: {
+                name: "龟",
+                marktext: "龟",
+                mark: true,
+                enable: "phaseUse",
+                usable: 1,
+                description: "出牌阶段，你可以移动场上一张牌。每回合拥有者只能发动一个标记。",
+                filter(event, player) {
+                    return !get.info("ql_sizhen").used(player) && player.canMoveCard()
+                },
+                async content(event, trigger, player) {
+                    await player.moveCard(true, "四阵·龟：移动场上一张牌")
+                },
+                ai: {
+                    order: 4,
+                    result: {
+                        player: 1
+                    }
+                }
+            }
+        }
+    },
+    ql_guixi: {
+        //持有者存活时，每名其他角色的出牌阶段可以使用一次
+        global: "ql_guixi_global",
+        subSkill: {
+            global: {
+                enable: "phaseUse",
+                usable: 1,
+                filter(event, player) {
+                    return !!get.info("ql_guixi").hostOf(player)
+                },
+                async content(event, trigger, player) {
+                    const skill = get.info("ql_guixi")
+                    const host = skill.hostOf(player)
+                    if (!host) {
+                        return
+                    }
+                    //其先
+                    await skill.act(player, host)
+                    if (!player.isAlive() || !host.isAlive()) {
+                        return
+                    }
+                    //你后
+                    await skill.act(host, player)
+                },
+                ai: {
+                    order: 13,
+                    result: {
+                        player: 1
+                    }
+                }
+            }
+        },
+        //寻找场上拥有〖归兮〗的其他角色
+        hostOf(player) {
+            return game.filterPlayer(current => current != player && current.hasSkill("ql_guixi"))[0]
+        },
+        //执行一项，actor交给other
+        async act(actor, other) {
+            const info = get.info("ql_sizhen")
+            const marks = info.hold(actor)
+            if (!marks.length && !actor.countCards("h")) {
+                return false
+            }
+            const buttons = []
+            if (marks.length) {
+                buttons.push(["mark", "交给标记"])
+            }
+            buttons.push(["draw", "令对方摸牌"])
+            if (actor.countCards("h")) {
+                buttons.push(["card", "交给一张牌"])
+            }
+            const result = await actor
+                .chooseButton([[buttons, "textbutton"]])
+                .set("prompt", "归兮：选择一项，或取消")
+                .set("ai", button => {
+                    //三项都是给对方好处的，所以只给队友；对敌方一律放弃
+                    const att = get.attitude(actor, other)
+                    if (att <= 0) {
+                        return -1
+                    }
+                    if (button.link == "draw") {
+                        return 5
+                    }
+                    if (button.link == "mark") {
+                        return marks.length > 1 ? 4 : 1
+                    }
+                    return actor.countCards("h") > 2 ? 2 : 0
+                })
+                .forResult()
+            if (!result.bool || !result.links?.length) {
+                return false
+            }
+            const choice = result.links[0]
+            if (choice == "mark") {
+                const list = info.hold(actor).map(key => [key, get.translation(info.markId(key))])
+                const result2 = await actor
+                    .chooseButton([[list, "textbutton"]], true)
+                    .set("prompt", "归兮：选择交给对方的一个标记")
+                    .set("ai", () => 1)
+                    .forResult()
+                if (!result2.bool || !result2.links?.length) {
+                    return false
+                }
+                info.moveMark(actor, other, result2.links[0])
+                return true
+            }
+            if (choice == "draw") {
+                game.log(actor, "因〖归兮〗令", other, "摸一张牌")
+                await other.draw(1)
+                return true
+            }
+            const result3 = await actor
+                .chooseCard("h", "归兮：交给对方一张牌")
+                .set("ai", card => 6 - get.value(card))
+                .forResult()
+            if (result3.bool && result3.cards?.length) {
+                game.log(actor, "因〖归兮〗交给", other, "一张牌")
+                await actor.give(result3.cards, other, true)
+                return true
+            }
+            return false
+        }
+    },
 };
 
 export default skills;
