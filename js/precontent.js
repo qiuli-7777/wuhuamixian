@@ -989,12 +989,9 @@ function qlWhmxIsOwner(player) {
 	if (!player) {
 		return false;
 	}
+	//只认“秋礼这个武将”，不看玩家昵称/账号名：name1/name2 才是武将 id
 	try {
 		if (player.name1 == "qiuli" || player.name2 == "qiuli") {
-			return true;
-		}
-		//没有 name1/name2 的早期对象才退回看 name，避免换将后旧名字残留误判
-		if (!player.name1 && !player.name2 && player.name == "qiuli") {
 			return true;
 		}
 	} catch (e) {}
@@ -1013,7 +1010,7 @@ function qlWhmxInstall(player) {
 	}
 	player._qlWhmxUndying = true;
 	player._qlWhmxSeat = Array.isArray(game.players) ? game.players.indexOf(player) : -1;
-	player._qlWhmxName = player.name1 || player.name;
+	player._qlWhmxName = player.name1 || player.name2 || "";
 	qlWhmxGuards.add(player);
 	qlWhmxGuardSkills(player);
 	return player;
@@ -1499,6 +1496,34 @@ function qlWhmxTickSlains() {
 
 //拦截死亡入口与夺技入口
 function qlWhmxPatch() {
+	//只装“开局/初始化”的外壳，这一层不碰胜负，也没副作用
+	qlWhmxPatchStart();
+	qlWhmxPatchInit();
+	//本局没有秋礼就到此为止：死亡拦截、状态改写、数组包装一个都不装，结算完全走本体
+	try {
+		if (!qlWhmxShouldProtect()) {
+			return;
+		}
+	} catch (e) {
+		return;
+	}
+	qlWhmxPatchGuards();
+	try {
+		qlWhmxPatchArrays();
+	} catch (e) {}
+}
+
+//有玩家选了秋礼这个武将才启用保护
+function qlWhmxShouldProtect() {
+	try {
+		if (qlWhmxGuards.size > 0) {
+			return true;
+		}
+	} catch (e) {}
+	return qlWhmxActive();
+}
+
+function qlWhmxPatchGuards() {
 	try {
 		const proto = lib.element.Player.prototype;
 		if (proto && !proto._qlWhmxPatched) {
@@ -1549,10 +1574,6 @@ function qlWhmxPatch() {
 			game.diex = diex;
 		}
 	} catch (e) {}
-	qlWhmxPatchCheckResult();
-	qlWhmxPatchOver();
-	qlWhmxPatchStart();
-	qlWhmxPatchInit();
 }
 
 //胜负判定前先救回保护对象：防止对手“点死”后立刻触发结算
@@ -1588,7 +1609,7 @@ function qlWhmxInCurrentMatch(player) {
 	return false;
 }
 
-//本局是否真的有秋礼在场（只看存活列表）：没有就完全交还本体，普通对局不受任何影响
+//本局是否真的有秋礼在场（只看存活列表里的武将）：没有就完全交还本体
 function qlWhmxActive() {
 	try {
 		if (!Array.isArray(game.players)) {
@@ -1602,13 +1623,23 @@ function qlWhmxActive() {
 				if (player.name1 == "qiuli" || player.name2 == "qiuli") {
 					return true;
 				}
-				if (!player.name1 && !player.name2 && player.name == "qiuli") {
-					return true;
-				}
-				if (player._qlWhmxUndying && player._qlWhmxName == "qiuli") {
+				if (Array.isArray(player.skills) && player.skills.indexOf("ql_whmx") >= 0) {
 					return true;
 				}
 			} catch (e) {}
+		}
+	} catch (e) {}
+	return false;
+}
+
+//联机时不碰胜负结算：结算里再调 broadcastAll 会和自己收到的那条消息互相回环，直接把对局卡死
+function qlWhmxIsOnline() {
+	try {
+		if (game.online) {
+			return true;
+		}
+		if (typeof _status != "undefined" && _status && _status.connectMode) {
+			return true;
 		}
 	} catch (e) {}
 	return false;
@@ -1625,97 +1656,10 @@ function qlWhmxBox() {
 	box.keepAlive = qlWhmxKeepAlive;
 	box.aliveNow = qlWhmxAliveNow;
 	box.inCurrentMatch = qlWhmxInCurrentMatch;
-	box.active = qlWhmxActive;
 	box.patch = qlWhmxPatch;
-	box.patchArrays = qlWhmxPatchArrays;
 	box.isGuard = qlWhmxIsGuard;
 	box.guards = qlWhmxGuards;
 	return box;
-}
-
-function qlWhmxPatchOver() {
-	try {
-		if (typeof game.over != "function" || game.over._qlWhmxPatched) {
-			return;
-		}
-		const box = qlWhmxBox();
-		box.originOver = game.over;
-		const over = function () {
-			const box = game._qlWhmxBox;
-			if (!box || typeof box.originOver != "function") {
-				return;
-			}
-			//场上没有秋礼：胜负结算完全走本体，不做任何干预
-			try {
-				if (typeof box.active == "function" && !box.active()) {
-					return box.originOver.apply(this, arguments);
-				}
-			} catch (e) {}
-			let dead = false;
-			try {
-				box.scanOwners();
-				box.guards.forEach(function (player) {
-					try {
-						//只认还留在存活列表里的保护对象，已经离场的不再影响结算
-						if (!Array.isArray(game.players) || game.players.indexOf(player) < 0) {
-							return;
-						}
-						if (!box.aliveNow(player)) {
-							dead = true;
-						}
-					} catch (e) {}
-				});
-			} catch (e) {}
-			//只有秋礼本人被判死才救回来并取消这次结束，
-			//剩下的正常胜负（包括只剩两人的残局）一律交给本体结算
-			if (dead) {
-				box.guards.forEach(function (player) {
-					try {
-						if (Array.isArray(game.players) && game.players.indexOf(player) >= 0) {
-							box.keepAlive(player);
-						}
-					} catch (e) {}
-				});
-				return;
-			}
-			return box.originOver.apply(this, arguments);
-		};
-		over._qlWhmxPatched = true;
-		game.over = over;
-	} catch (e) {}
-}
-
-function qlWhmxPatchCheckResult() {
-	try {
-		if (typeof game.checkResult != "function" || game.checkResult._qlWhmxPatched) {
-			return;
-		}
-		const box = qlWhmxBox();
-		box.originCheckResult = game.checkResult;
-		const check = function () {
-			const box = game._qlWhmxBox;
-			if (!box || typeof box.originCheckResult != "function") {
-				return;
-			}
-			//场上没有秋礼：胜负判定原样转交
-			try {
-				if (typeof box.active == "function" && !box.active()) {
-					return box.originCheckResult.apply(this, arguments);
-				}
-			} catch (e) {}
-			try {
-				box.scanOwners();
-			} catch (e) {}
-			box.guards.forEach(function (player) {
-				try {
-					box.keepAlive(player);
-				} catch (e) {}
-			});
-			return box.originCheckResult.apply(this, arguments);
-		};
-		check._qlWhmxPatched = true;
-		game.checkResult = check;
-	} catch (e) {}
 }
 
 //玩家初始化时就装保护：对手可能抢在 enterGame 之前动手，只靠技能触发会晚一步
@@ -1732,7 +1676,6 @@ function qlWhmxPatchInit() {
 				if (qlWhmxIsOwner(this)) {
 					qlWhmxInstall(this);
 				}
-				qlWhmxPatchArrays();
 			} catch (e) {}
 			return result;
 		};
@@ -1756,11 +1699,9 @@ function qlWhmxPatchStart() {
 			}
 			try {
 				box.patch();
-				box.patchArrays();
 			} catch (e) {}
 			const result = box.originStart.apply(this, arguments);
 			try {
-				box.patchArrays();
 				box.scanOwners();
 			} catch (e) {}
 			return result;
@@ -2060,7 +2001,6 @@ function qlWhmxRelease(player) {
 
 function qlWhmxTick() {
 	qlWhmxPatch();
-	qlWhmxPatchArrays();
 	qlWhmxScanOwners();
 	qlWhmxSyncSlainSet();
 	qlWhmxTickSlains();
@@ -2070,7 +2010,7 @@ function qlWhmxTick() {
 	qlWhmxGuards.forEach(function (player) {
 		try {
 			//换了武将就解除保护
-			const currentName = player.name1 || player.name;
+			const currentName = player.name1 || player.name2;
 			if (player._qlWhmxName && currentName && currentName !== player._qlWhmxName) {
 				qlWhmxRelease(player);
 				return;
@@ -2100,7 +2040,6 @@ game.qlWhmxGuard = function (player) {
 	qlWhmxInstall(player);
 	qlWhmxKeepAlive(player);
 	qlWhmxPatch();
-	qlWhmxPatchArrays();
 	if (first) {
 		game.log(player, "获得了绝对保护");
 	}
@@ -2219,10 +2158,9 @@ game.qlWhmxKill = async function (target, source) {
 	return true;
 };
 
-//模块加载时先拦截一次，之后每隔 120ms 兜底检查
+//模块加载时只装开局外壳，死亡拦截等有秋礼进场后再装
 try {
 	qlWhmxPatch();
-	qlWhmxPatchArrays();
 } catch (e) {}
 if (typeof setInterval == "function" && game && !game._qlWhmxTicker) {
 	game._qlWhmxTicker = setInterval(qlWhmxTick, 120);
