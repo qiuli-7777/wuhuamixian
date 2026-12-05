@@ -1588,6 +1588,32 @@ function qlWhmxInCurrentMatch(player) {
 	return false;
 }
 
+//本局是否真的有秋礼在场（只看存活列表）：没有就完全交还本体，普通对局不受任何影响
+function qlWhmxActive() {
+	try {
+		if (!Array.isArray(game.players)) {
+			return false;
+		}
+		for (const player of game.players) {
+			if (!player) {
+				continue;
+			}
+			try {
+				if (player.name1 == "qiuli" || player.name2 == "qiuli") {
+					return true;
+				}
+				if (!player.name1 && !player.name2 && player.name == "qiuli") {
+					return true;
+				}
+				if (player._qlWhmxUndying && player._qlWhmxName == "qiuli") {
+					return true;
+				}
+			} catch (e) {}
+		}
+	} catch (e) {}
+	return false;
+}
+
 //沙箱/联机会把函数源码抽出来重新执行，闭包里的变量在重跑时会丢，
 //所以原件和工具函数一律挂到 game 上，包装函数体里只认 game
 function qlWhmxBox() {
@@ -1599,6 +1625,7 @@ function qlWhmxBox() {
 	box.keepAlive = qlWhmxKeepAlive;
 	box.aliveNow = qlWhmxAliveNow;
 	box.inCurrentMatch = qlWhmxInCurrentMatch;
+	box.active = qlWhmxActive;
 	box.patch = qlWhmxPatch;
 	box.patchArrays = qlWhmxPatchArrays;
 	box.isGuard = qlWhmxIsGuard;
@@ -1618,35 +1645,35 @@ function qlWhmxPatchOver() {
 			if (!box || typeof box.originOver != "function") {
 				return;
 			}
+			//场上没有秋礼：胜负结算完全走本体，不做任何干预
+			try {
+				if (typeof box.active == "function" && !box.active()) {
+					return box.originOver.apply(this, arguments);
+				}
+			} catch (e) {}
 			let dead = false;
-			let guardAlive = false;
-			let alive = 0;
 			try {
 				box.scanOwners();
 				box.guards.forEach(function (player) {
 					try {
-						if (!box.inCurrentMatch(player)) {
+						//只认还留在存活列表里的保护对象，已经离场的不再影响结算
+						if (!Array.isArray(game.players) || game.players.indexOf(player) < 0) {
 							return;
 						}
 						if (!box.aliveNow(player)) {
 							dead = true;
-						} else {
-							guardAlive = true;
 						}
 					} catch (e) {}
 				});
-				if (Array.isArray(game.players)) {
-					alive = game.players.filter(function (player) {
-						return box.aliveNow(player);
-					}).length;
-				}
 			} catch (e) {}
-			//秋礼被判死，或场上只剩秋礼和对手却被判负结算：都先救回来并取消结束
-			if (dead || (guardAlive && alive > 1 && alive <= 2)) {
-				//保护对象被“点死”导致的结算：先救回来，然后取消这次结束
+			//只有秋礼本人被判死才救回来并取消这次结束，
+			//剩下的正常胜负（包括只剩两人的残局）一律交给本体结算
+			if (dead) {
 				box.guards.forEach(function (player) {
 					try {
-						box.keepAlive(player);
+						if (Array.isArray(game.players) && game.players.indexOf(player) >= 0) {
+							box.keepAlive(player);
+						}
 					} catch (e) {}
 				});
 				return;
@@ -1670,6 +1697,12 @@ function qlWhmxPatchCheckResult() {
 			if (!box || typeof box.originCheckResult != "function") {
 				return;
 			}
+			//场上没有秋礼：胜负判定原样转交
+			try {
+				if (typeof box.active == "function" && !box.active()) {
+					return box.originCheckResult.apply(this, arguments);
+				}
+			} catch (e) {}
 			try {
 				box.scanOwners();
 			} catch (e) {}
