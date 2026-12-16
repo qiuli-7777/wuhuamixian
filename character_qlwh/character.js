@@ -973,5 +973,13 @@ const characters = {
 		img: "extension/五花米线/skin/qlsilongsifengzuo.jpg",
 		dieAudios: ["ext:五花米线/audio/die/qlsilongsifengzuo.mp3"],
 	},
+
+	ql_dahuangfeng: {
+		sex: "female",
+		group: "ql_silk",
+		hp: 5,
+		skills: ["ql_zhizhe", "ql_fusi", "ql_feizhen", "ql_tools"],
+		img: "extension/五花米线/skin/ql_dahuangfeng.jpg",
+	},
 };
 export default characters;

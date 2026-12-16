@@ -90,5 +90,31 @@ const cards = {
 			equipValue: 6.7,
 		},
 	},
+	//记忆晶石：由大黄蜂的工具〖记忆晶石〗生成
+	ql_jiyi_jingshi: {
+		type: "equip",
+		subtype: "equip2",
+		fullskin: false,
+		cardcolor: "diamond",
+		enable: true,
+		filterTarget: () => true,
+		async content(event, trigger, player) {
+			const target = event.target;
+			const cards = event.cards.slice();
+			event.cards = [];
+			player.$give(cards[0], target, false);
+			await target.equip(cards[0]);
+		},
+		skills: ["ql_jiyi_jingshi_skill"],
+		async onLose(event, trigger, player) {
+			await player.loseHp(1);
+		},
+		ai: {
+			equipValue: 5,
+			basic: {
+				equipValue: 5,
+			},
+		},
+	},
 };
 export default cards;

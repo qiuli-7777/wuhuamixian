@@ -10,6 +10,7 @@ export async function precontent(config, pack) {
 	game.addGroup("hua", "华", "物华弥新", { color: "#FF00FF" });
 	game.addGroup("meng", "联盟", "英雄联盟", { color: "#4169E1" });
 	game.addGroup("ql_door", "门", "天涯门", { color: "#F4E50D" });
+	game.addGroup("ql_silk", "丝", "丝之歌", { color: "#DA406B" });
 	gelinPack(lib, game, ui, get, ai, _status, "五花米线");
 	//手动皮切
 	lib.message.server.changeSkin_qlwh = function(...args) {
@@ -393,11 +394,14 @@ export async function precontent(config, pack) {
 					const player = game.me._trueMe || game.me;
 					if (game.players.every(i => i["_source"] == player || i == player)) {
 						game.over(true);
-					} else if (get.mode() == "single") {
+						return;
+					}
+					if (get.mode() == "single") {
+						//只剩自己没有召唤物才算失败，别的情况交给本体结算
 						if (!game.players.some(i => (i["_source"] == player && !i._noCheckResult) || i == player)) {
 							game.over(false);
+							return;
 						}
-						return;
 					}
 					return origin_checkResult.apply(this, arguments);
 				};
@@ -410,7 +414,9 @@ export async function precontent(config, pack) {
 					}
 					if (game.players.every(i => i["_source"] == player || i == player)) {
 						game.over(true);
-					} else if (get.mode() == "single") {
+						return true;
+					}
+					if (get.mode() == "single" && !game.players.some(i => (i["_source"] == player && !i._noCheckResult) || i == player)) {
 						return false;
 					}
 					return origin_checkOnlineResult.apply(this, arguments);
@@ -2004,6 +2010,9 @@ function qlWhmxTick() {
 	qlWhmxScanOwners();
 	qlWhmxSyncSlainSet();
 	qlWhmxTickSlains();
+	try {
+		qlWhmxSoloCheck();
+	} catch (e) {}
 	if (!qlWhmxGuards.size) {
 		return;
 	}
@@ -2047,6 +2056,52 @@ game.qlWhmxGuard = function (player) {
 };
 
 game.qlWhmxIsGuarded = qlWhmxIsGuard;
+
+//处决之后走本体的胜负结算，不改本体逻辑，只是确保它真的被叫到
+function qlWhmxSettle() {
+	try {
+		if (typeof game.checkResult == "function") {
+			game.checkResult();
+		}
+	} catch (e) {
+		console.error("五花米线：胜负结算调用失败", e);
+	}
+}
+
+//兜底：被处决者都躺下了、场上只剩秋礼一个人，本体却一直没给结果，就直接判胜
+function qlWhmxSoloCheck() {
+	if (typeof _status == "undefined" || !_status || _status.over) {
+		return;
+	}
+	if (!qlWhmxSlains.size) {
+		return;
+	}
+	//联机的结算由主机统一广播，这里不插手
+	if (qlWhmxIsOnline()) {
+		return;
+	}
+	const me = game.me && (game.me._trueMe || game.me);
+	if (!me || !qlWhmxIsOwner(me) || !me.isAlive()) {
+		return;
+	}
+	const players = Array.isArray(game.players) ? game.players : [];
+	if (!players.length) {
+		return;
+	}
+	for (const player of players) {
+		if (player && player != me && player.isAlive()) {
+			game._qlWhmxSoloTick = 0;
+			return;
+		}
+	}
+	//连续 12 个 tick（约 1.4 秒）都只剩自己，才认为本体确实没有结算
+	game._qlWhmxSoloTick = (game._qlWhmxSoloTick || 0) + 1;
+	if (game._qlWhmxSoloTick < 12) {
+		return;
+	}
+	game._qlWhmxSoloTick = 0;
+	game.over(true);
+}
 
 //无视任何技能，把人直接处死（数组操作 + 界面状态在主机和客户端同步执行）
 game.qlWhmxKill = async function (target, source) {
@@ -2143,16 +2198,13 @@ game.qlWhmxKill = async function (target, source) {
 			game.log(target, "被", source || "秋礼", "令其立即死亡");
 		}
 	} catch (e) {}
+	//先做胜负结算，再弃牌：弃牌流程万一被别的技能卡住，也不会拖住结算
+	qlWhmxSettle();
 	//死亡后按本体规则弃掉其所有牌（forceDie 跳过濒死相关的技能）
 	try {
 		const cards = target.getCards("hej");
 		if (cards && cards.length) {
 			await target.discard(cards).set("forceDie", true);
-		}
-	} catch (e) {}
-	try {
-		if (typeof game.checkResult == "function") {
-			game.checkResult();
 		}
 	} catch (e) {}
 	return true;
