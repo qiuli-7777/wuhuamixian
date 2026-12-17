@@ -26432,14 +26432,14 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		persevereSkill: true,
 		forced: true,
 		trigger: {
-			player: ["loseAfter", "phaseCancelled", "changeHpAfter"],
+			player: ["loseAfter", "phaseCancelled", "phaseDrawSkipped", "phaseUseSkipped", "changeHpAfter"],
 			source: "damageSource",
 			target: "useCardToTargeted",
-			global: ["loseAsyncAfter"],
+			global: ["loseAsyncAfter", "gainAfter"],
 		},
 		filter(event, player, name) {
 			const info = get.info("ql_zhizhe");
-			if (name == "loseAfter" || name == "loseAsyncAfter") {
+			if (name == "loseAfter" || name == "loseAsyncAfter" || name == "gainAfter") {
 				return info.getLoseNum(event, player, name) > 0;
 			}
 			if (name == "damageSource") {
@@ -26455,7 +26455,7 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		},
 		getIndex(event, player, name) {
 			const info = get.info("ql_zhizhe");
-			if (name == "loseAfter" || name == "loseAsyncAfter") {
+			if (name == "loseAfter" || name == "loseAsyncAfter" || name == "gainAfter") {
 				return info.getLoseNum(event, player, name);
 			}
 			if (name == "damageSource") {
@@ -26467,13 +26467,17 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			return 1;
 		},
 		getLoseNum(event, player, name) {
+			if (!event.getl) {
+				return 0;
+			}
 			if (name == "loseAfter") {
+				//被顺手牵羊等“他人获得”路径：内层lose带getlx:false，改由外层的gainAfter结算
 				if (event.getlx === false || event.getParent("loseAsync")?.name == "loseAsync") {
 					return 0;
 				}
 			}
 			const lose = event.getl(player);
-			return lose ? lose.cards2.length : 0;
+			return lose && Array.isArray(lose.cards2) ? lose.cards2.length : 0;
 		},
 		async content(event, trigger, player) {
 			await get.info("ql_zhizhe").gainRandom(player);
@@ -26492,12 +26496,174 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		silkMax(player) {
 			return 18 + 3 * get.info("ql_zhizhe").countTool(player, "ql_tool_silkextender");
 		},
+		//灵丝条：图1空轴=0灵丝，图2满丝=上限，中间按上限分格，贴在武将牌右上角
+		silkBarConfig: {
+			width: 36, //整体宽度，素材等比缩放
+			ratio: 0.2543, //图片高/宽
+			insetRight: 3, //距武将牌右边缘
+			insetTop: 2, //距武将牌上边缘
+			bodyL: 0.0912,
+			bodyR: 0.884,
+			bandT: 0.0513,
+			bandB: 0.8538,
+			empty: "extension/五花米线/skin/silk_spool_empty.png",
+			full: "extension/五花米线/skin/silk_spool_full.png",
+		},
+		silkBarStyle() {
+			if (!ui.css) {
+				ui.css = {};
+			}
+			if (ui.css.qlSilkBar) {
+				return;
+			}
+			//不用lib.init.sheet：它按单条规则insertRule，整段样式会抛错
+			const style = document.createElement("style");
+			style.textContent = `
+				.ql-silkbar {
+					position: absolute;
+					z-index: 6;
+					pointer-events: none;
+					filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
+				}
+				.ql-silkbar > .ql-silkbar-base {
+					position: absolute;
+					left: 0;
+					top: 0;
+					width: 100%;
+					height: 100%;
+				}
+				.ql-silkbar > .ql-silkbar-clip {
+					position: absolute;
+					overflow: hidden;
+				}
+				.ql-silkbar-clip > .ql-silkbar-fill {
+					position: absolute;
+				}
+				.ql-silkbar-clip > .ql-silkbar-grid {
+					position: absolute;
+					left: 0;
+					top: 0;
+					height: 100%;
+				}
+				.ql-silkbar-grid > .ql-silkbar-cell {
+					position: absolute;
+					top: 0;
+					width: 1px;
+					height: 100%;
+					background: rgba(46, 38, 38, 0.42);
+				}
+				.ql-silkbar-clip > .ql-silkbar-edge {
+					position: absolute;
+					right: 0;
+					top: 0;
+					width: 5px;
+					height: 100%;
+					background: linear-gradient(to right, rgba(38, 32, 32, 0), rgba(38, 32, 32, 0.42));
+				}
+			`;
+			document.head.appendChild(style);
+			ui.css.qlSilkBar = style;
+		},
+		createSilkBar(player) {
+			const info = get.info("ql_zhizhe");
+			const avatar = player.node && player.node.avatar;
+			if (!avatar || !avatar.parentNode || typeof document == "undefined") {
+				return null;
+			}
+			let bar = player.node.qlSilkBar;
+			if (bar && bar.parentNode) {
+				return bar;
+			}
+			info.silkBarStyle();
+			const cfg = info.silkBarConfig;
+			bar = document.createElement("div");
+			bar.className = "ql-silkbar";
+			bar.style.width = cfg.width + "px";
+			bar.style.height = Math.round(cfg.width * cfg.ratio) + "px";
+			const base = document.createElement("img");
+			base.className = "ql-silkbar-base";
+			base.src = cfg.empty;
+			bar.appendChild(base);
+			const clip = document.createElement("div");
+			clip.className = "ql-silkbar-clip";
+			const fill = document.createElement("img");
+			fill.className = "ql-silkbar-fill";
+			fill.src = cfg.full;
+			clip.appendChild(fill);
+			const grid = document.createElement("div");
+			grid.className = "ql-silkbar-grid";
+			clip.appendChild(grid);
+			const edge = document.createElement("div");
+			edge.className = "ql-silkbar-edge";
+			clip.appendChild(edge);
+			bar.appendChild(clip);
+			avatar.parentNode.appendChild(bar);
+			player.node.qlSilkBar = bar;
+			return bar;
+		},
+		updateSilkUI(player) {
+			const info = get.info("ql_zhizhe");
+			const cfg = info.silkBarConfig;
+			const bar = info.createSilkBar(player);
+			if (!bar) {
+				return;
+			}
+			const avatar = player.node.avatar;
+			const W = cfg.width;
+			const H = Math.round(W * cfg.ratio);
+			const bl = W * cfg.bodyL;
+			const bodyW = W * (cfg.bodyR - cfg.bodyL);
+			const bt = H * cfg.bandT;
+			const bandH = H * (cfg.bandB - cfg.bandT);
+			//画在武将牌右上角（牌内），避开左上角那排体力点
+			if (avatar.offsetWidth > 0) {
+				bar.style.left = avatar.offsetLeft + avatar.offsetWidth - W - cfg.insetRight + "px";
+				bar.style.top = avatar.offsetTop + cfg.insetTop + "px";
+				bar.dataset.placed = "1";
+			} else if (!bar.dataset.placed && (+bar.dataset.tries || 0) < 20) {
+				//武将牌还没显示出来时等一会儿再定位
+				bar.dataset.tries = (+bar.dataset.tries || 0) + 1;
+				setTimeout(() => info.updateSilkUI(player), 300);
+			}
+			const clip = bar.querySelector(".ql-silkbar-clip");
+			const fill = bar.querySelector(".ql-silkbar-fill");
+			const grid = bar.querySelector(".ql-silkbar-grid");
+			clip.style.left = bl + "px";
+			clip.style.top = bt + "px";
+			clip.style.height = bandH + "px";
+			fill.style.left = -bl + "px";
+			fill.style.top = -bt + "px";
+			fill.style.width = W + "px";
+			fill.style.height = H + "px";
+			const max = info.silkMax(player);
+			const count = player.countMark("ql_zhizhe_silk");
+			const cur = Math.min(count, max);
+			if (cur <= 0) {
+				clip.style.display = "none";
+			} else {
+				clip.style.display = "";
+				clip.style.width = (bodyW * cur) / max + "px";
+			}
+			if (grid.dataset.max != max) {
+				grid.dataset.max = max;
+				grid.innerHTML = "";
+				grid.style.width = bodyW + "px";
+				for (let i = 1; i < max; i++) {
+					const cell = document.createElement("div");
+					cell.className = "ql-silkbar-cell";
+					cell.style.left = ((bodyW * i) / max).toFixed(2) + "px";
+					grid.appendChild(cell);
+				}
+			}
+			bar.title = "灵丝 " + count + "/" + max;
+		},
 		gainSilk(player) {
 			const info = get.info("ql_zhizhe");
 			if (player.countMark("ql_zhizhe_silk") >= info.silkMax(player)) {
 				return;
 			}
 			player.addMark("ql_zhizhe_silk", 1, false);
+			info.updateSilkUI(player);
 		},
 		gainGreen(player, num = 1) {
 			const info = get.info("ql_zhizhe");
@@ -26549,7 +26715,34 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 				"ql_tool_silkmoth",
 				"ql_tool_pinbadge",
 				"ql_tool_shellshard",
+				"ql_tool_thornbracelet",
+				"ql_tool_wormpod",
+				"ql_tool_shellsack",
+				"ql_tool_magnetdie",
+				"ql_tool_silkanklet",
 			];
+		},
+		//红色工具：投掷/攻击类道具。壳囊的数量上限接口，目前不设上限，只留这里
+		redToolList() {
+			return [
+				"ql_tool_flowerpod",
+				"ql_tool_gripclaw",
+				"ql_tool_twingripclaw",
+				"ql_tool_plundergaff",
+				"ql_tool_voltsilk",
+				"ql_tool_quicksling",
+				"ql_tool_soullantern",
+				"ql_tool_thornbracelet",
+			];
+		},
+		redToolLimit(player) {
+			//壳囊的效果未启用：返回Infinity即不限制。要启用时改成 4 + countTool(player,"ql_tool_shellsack")
+			return Infinity;
+		},
+		countRedTool(player) {
+			const info = get.info("ql_zhizhe");
+			const red = info.redToolList();
+			return player.getStorage("ql_zhizhe_tool").filter((id) => red.includes(id)).length;
 		},
 		countTool(player, id) {
 			return player.getStorage("ql_zhizhe_tool").filter((tool) => tool == id).length;
@@ -26558,7 +26751,14 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			return get.info("ql_zhizhe").countTool(player, id) > 0;
 		},
 		addTool(player, id) {
-			player.markAuto("ql_zhizhe_tool", [id]);
+			//工具可以重复获得，直接push，不能走markAuto（内部addArray会去重）
+			if (!Array.isArray(player.storage.ql_zhizhe_tool)) {
+				player.storage.ql_zhizhe_tool = [];
+			}
+			player.storage.ql_zhizhe_tool.push(id);
+			player.markAuto("ql_zhizhe_tool");
+			//储丝延展器会改变灵丝上限，格子和满格图要跟着变
+			get.info("ql_zhizhe").updateSilkUI(player);
 		},
 		removeTool(player, id, num = 1) {
 			const storage = player.getStorage("ql_zhizhe_tool");
@@ -26570,6 +26770,7 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			}
 			//空数组时自动切换到 unmarkSkill，非空时刷新标记内容
 			player.markAuto("ql_zhizhe_tool");
+			get.info("ql_zhizhe").updateSilkUI(player);
 		},
 		//统一的"是否消耗某工具"询问：标题为是否消耗〖工具名〗，正文为该工具的效果描述
 		async askTool(player, id) {
@@ -26587,7 +26788,35 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			info.removeTool(player, id);
 			game.log(player, "消耗了", "#g【" + get.translation(id) + "】");
 			await info.resourceDraw(player, { tool: 1 });
+			//使用任意工具后，花芯囊可以给一名角色两张【毒】（消耗提示放在选目标那一步，选完直接给）
+			if (id != "ql_tool_flowerpod") {
+				await info.useFlowerpod(player);
+			}
 			return true;
+		},
+		async useFlowerpod(player) {
+			const info = get.info("ql_zhizhe");
+			//【毒】来自用间篇卡包，没启用时直接跳过，不消耗花芯囊也不报错
+			if (!lib.card || !lib.card.du) {
+				return;
+			}
+			if (!info.hasTool(player, "ql_tool_flowerpod")) {
+				return;
+			}
+			const result = await player
+				.chooseTarget(`是否消耗${get.translation("ql_tool_flowerpod")}：令一名角色获得两张【毒】`, () => true)
+				.set("ai", (target) => (target == player ? -1 : 1))
+				.forResult();
+			if (!result.bool || !result.targets || !result.targets.length) {
+				return;
+			}
+			const target = result.targets[0];
+			info.removeTool(player, "ql_tool_flowerpod");
+			game.log(player, "消耗了", "#g【" + get.translation("ql_tool_flowerpod") + "】");
+			const cards = [game.createCard2("du", "spade", 3), game.createCard2("du", "spade", 4)];
+			await target.gain(cards, "gain2");
+			game.log(target, "获得了", cards);
+			await info.resourceDraw(player, { tool: 1 });
 		},
 		//每失去3点灵丝或1个工具摸一张牌（灵丝余数累积）
 		async resourceDraw(player, { silk = 0, tool = 0 } = {}) {
@@ -26607,8 +26836,10 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			if (num <= 0) {
 				return;
 			}
+			const info = get.info("ql_zhizhe");
 			player.removeMark("ql_zhizhe_silk", num, false);
-			return get.info("ql_zhizhe").resourceDraw(player, { silk: num });
+			info.updateSilkUI(player);
+			return info.resourceDraw(player, { silk: num });
 		},
 		//净界花环/碎壳坠可涉及的技能范围：允许 charlotte，排除标记、子技能、装备技能与不可失去的本体技
 		canMoveSkill(skill) {
@@ -26620,7 +26851,15 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		},
 		async gainTool(player) {
 			const info = get.info("ql_zhizhe");
-			const list = info.toolList();
+			let list = info.toolList();
+			//红色工具上限接口：上限未启用（Infinity）时这段不生效，壳囊接入后自动按上限过滤
+			if (info.countRedTool(player) >= info.redToolLimit(player)) {
+				list = list.filter((id) => !info.redToolList().includes(id));
+			}
+			if (!list.length) {
+				game.log(player, "的红色工具已达上限，未能获得新工具");
+				return;
+			}
 			const id = list[Math.floor(Math.random() * list.length)];
 			info.addTool(player, id);
 			game.log(player, "获得了工具", "#g【" + get.translation(id) + "】");
@@ -26684,22 +26923,18 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			}
 		},
 		init(player, skill) {
-			player.addSkill(["ql_zhizhe_silk", "ql_zhizhe_mask", "ql_zhizhe_tool", "ql_zhizhe_green"]);
+			player.addSkill(["ql_zhizhe_mask", "ql_zhizhe_tool", "ql_zhizhe_green"]);
+			//灵丝不走标记，改画成线轴灵丝条
+			get.info("ql_zhizhe").updateSilkUI(player);
 		},
 		onremove(player, skill) {
-			player.removeSkill(["ql_zhizhe_silk", "ql_zhizhe_mask", "ql_zhizhe_tool", "ql_zhizhe_green"]);
+			player.removeSkill(["ql_zhizhe_mask", "ql_zhizhe_tool", "ql_zhizhe_green"]);
+			if (player.node && player.node.qlSilkBar) {
+				player.node.qlSilkBar.remove();
+				delete player.node.qlSilkBar;
+			}
 		},
 		subSkill: {
-			silk: {
-				charlotte: true,
-				mark: true,
-				marktext: "丝",
-				intro: {
-					name: "灵丝",
-					markcount: "mark",
-					content: "mark",
-				},
-			},
 			mask: {
 				charlotte: true,
 				mark: true,
@@ -26756,7 +26991,7 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			if (info.hasTool(player, "ql_tool_silkreserve")) {
 				return true;
 			}
-			let need = 4;
+			let need = 9;
 			if (info.hasTool(player, "ql_tool_silkingneedle")) {
 				need--;
 			}
@@ -26768,7 +27003,7 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		async content(event, trigger, player) {
 			const info = get.info("ql_zhizhe");
 			const silk = player.countMark("ql_zhizhe_silk");
-			const cost = await info.getSilkCost(player, 4);
+			const cost = await info.getSilkCost(player, 9);
 			if (cost > silk) {
 				game.log(player, "的灵丝不足，【缚丝】未能发动");
 				return;
@@ -26939,6 +27174,12 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			"ql_tool_silkmoth",
 			"ql_tool_pinbadge",
 			"ql_tool_shellshard",
+			"ql_tool_thornbracelet",
+			"ql_tool_thornbracelet_atk",
+			"ql_tool_wormpod",
+			"ql_tool_shellsack",
+			"ql_tool_magnetdie",
+			"ql_tool_silkanklet",
 		],
 	},
 	ql_tool_druideye: {
@@ -27000,66 +27241,35 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 		forced: true,
 		popup: false,
 		trigger: {
-			player: ["damageBegin4", "damageEnd"],
+			player: "damageBegin4",
 		},
-		filter(event, player, name) {
-			if (name == "damageBegin4") {
-				return event.num > 0 && player.countMark("ql_tool_bell") > 0;
-			}
-			return !!player.storage._ql_bell_reflect;
+		filter(event, player) {
+			return event.num > 0 && player.countMark("ql_tool_bell") > 0;
 		},
 		async content(event, trigger, player) {
-			if (event.triggername == "damageBegin4") {
-				const result = await player
-					.chooseBool("是否消耗一层护佑", get.translation("ql_tool_wardingbell_info"))
-					.set("ai", () => true)
-					.forResult();
-				if (!result.bool) {
-					return;
-				}
-				player.removeMark("ql_tool_bell", 1, false);
-				player.storage._ql_bell_reflect = {
-					num: trigger.num,
-					nature: trigger.nature,
-					source: trigger.source,
-				};
-				trigger.num = 0;
+			const result = await player
+				.chooseBool("是否消耗一层护佑", get.translation("ql_tool_wardingbell_info"))
+				.set("ai", () => true)
+				.forResult();
+			if (!result.bool) {
 				return;
 			}
-			const reflect = player.storage._ql_bell_reflect;
-			delete player.storage._ql_bell_reflect;
-			if (reflect && reflect.source && reflect.source.isAlive() && reflect.source != player) {
-				game.log(player, "反弹了", reflect.num, "点伤害给", reflect.source);
-				await reflect.source.damage(reflect.num, reflect.nature, player);
+			const num = trigger.num;
+			const nature = trigger.nature;
+			const source = trigger.source;
+			player.removeMark("ql_tool_bell", 1, false);
+			trigger.num = 0;
+			//反弹伤害的伤害来源直接是受伤角色本人，因此无来源伤害无法反弹
+			if (source && source != player && source.isAlive()) {
+				game.log(player, "反弹了", num, "点伤害给", source);
+				await source.damage(num, nature, player);
 			}
 		},
 	},
 	ql_tool_flowerpod: {
 		charlotte: true,
 		silent: true,
-		enable: "phaseUse",
-		filter(event, player) {
-			return get.info("ql_zhizhe").hasTool(player, "ql_tool_flowerpod");
-		},
-		filterCard: () => false,
-		selectCard: 0,
-		filterTarget: () => true,
-		async content(event, trigger, player) {
-			const info = get.info("ql_zhizhe");
-			const target = event.target;
-			if (!(await info.askTool(player, "ql_tool_flowerpod"))) {
-				return;
-			}
-			const cards = [game.createCard2("du", "spade", 3), game.createCard2("du", "spade", 4)];
-			await target.gain(cards, "gain2");
-			game.log(target, "获得了", cards);
-		},
-		ai: {
-			order: 4,
-			result: {
-				target: -1,
-			},
-		},
+		//效果在 ql_zhizhe.useFlowerpod 中结算：使用任意工具后，选目标时提示消耗，选完直接给两张【毒】
 	},
 	ql_tool_brokenmask: {
 		charlotte: true,
@@ -27418,6 +27628,135 @@ await result2.targets[0].chooseUseTarget(card, true, false);
 			if (found) {
 				player.addSkill(found[0]);
 				game.log(player, "获得了技能", "#g【" + found[1] + "】");
+			}
+		},
+	},
+	ql_tool_thornbracelet: {
+		charlotte: true,
+		silent: true,
+		forced: true,
+		popup: false,
+		trigger: {
+			player: "damageBegin3",
+		},
+		filter(event, player) {
+			return event.nature == "fire" && event.num > 0 && get.info("ql_zhizhe").hasTool(player, "ql_tool_thornbracelet");
+		},
+		async content(event, trigger, player) {
+			trigger.num *= 2;
+			game.log(player, "【荆棘手环】令受到的火焰伤害翻倍");
+		},
+	},
+	ql_tool_thornbracelet_atk: {
+		charlotte: true,
+		silent: true,
+		forced: true,
+		popup: false,
+		trigger: {
+			source: "damageBegin3",
+		},
+		filter(event, player) {
+			return event.source == player && event.num > 0 && get.info("ql_zhizhe").hasTool(player, "ql_tool_thornbracelet");
+		},
+		async content(event, trigger, player) {
+			trigger.num += 1;
+			game.log(player, "【荆棘手环】令造成的伤害+1");
+		},
+	},
+	ql_tool_wormpod: {
+		charlotte: true,
+		silent: true,
+		forced: true,
+		popup: false,
+		trigger: {
+			player: "die",
+		},
+		filter(event, player) {
+			return (
+				player.countCards("h") > 0 &&
+				get.info("ql_zhizhe").hasTool(player, "ql_tool_wormpod") &&
+				game.hasPlayer((current) => current != player && current.isAlive())
+			);
+		},
+		async content(event, trigger, player) {
+			const result = await player
+				.chooseTarget("【亡虫囊】：将全部手牌交给一名角色", (card, playerx, target) => target != playerx)
+				.forResult();
+			if (!result.bool || !result.targets || !result.targets.length) {
+				return;
+			}
+			const target = result.targets[0];
+			const cards = player.getCards("h");
+			if (!cards.length) {
+				return;
+			}
+			get.info("ql_zhizhe").removeTool(player, "ql_tool_wormpod");
+			await target.gain(cards, "gain2");
+			game.log(player, "将全部手牌交给了", target);
+		},
+	},
+	ql_tool_shellsack: {
+		charlotte: true,
+		silent: true,
+		//壳囊：提高红色工具数量上限。效果暂未启用，接口在 ql_zhizhe.redToolLimit
+	},
+	ql_tool_magnetdie: {
+		charlotte: true,
+		silent: true,
+		forced: true,
+		popup: false,
+		trigger: {
+			player: "damageBegin4",
+		},
+		filter(event, player) {
+			return event.num > 0 && get.info("ql_zhizhe").hasTool(player, "ql_tool_magnetdie");
+		},
+		async content(event, trigger, player) {
+			const step = Math.min(6, (player.storage.ql_zhizhe_magnet || 0) + 1);
+			if (Math.random() < step / 6) {
+				trigger.num = 0;
+				game.log(player, "【磁石骰】免疫了此次伤害");
+			} else {
+				player.storage.ql_zhizhe_magnet = step;
+				game.log(player, "【磁石骰】未能免疫，下次免疫概率提升至", "#g" + step + "/6");
+			}
+		},
+	},
+	ql_tool_silkanklet: {
+		charlotte: true,
+		silent: true,
+		forced: true,
+		popup: false,
+		trigger: {
+			player: "gainBegin",
+		},
+		filter(event, player) {
+			const info = get.info("ql_zhizhe");
+			const draw = event.getParent("draw");
+			if (!draw || draw.player != player || draw._ql_anklet || player.storage._ql_anklet_busy) {
+				return false;
+			}
+			return info.hasTool(player, "ql_tool_silkanklet") && player.countMark("ql_zhizhe_silk") > 0;
+		},
+		async content(event, trigger, player) {
+			const info = get.info("ql_zhizhe");
+			const draw = trigger.getParent("draw");
+			const result = await player
+				.chooseBool("是否消耗1点灵丝额外摸一张牌", get.translation("ql_tool_silkanklet_info"))
+				.set("ai", () => true)
+				.forResult();
+			if (!result.bool) {
+				return;
+			}
+			if (draw) {
+				draw._ql_anklet = true;
+			}
+			player.storage._ql_anklet_busy = true;
+			try {
+				await info.loseSilk(player, 1);
+				await player.draw(1);
+			} finally {
+				delete player.storage._ql_anklet_busy;
 			}
 		},
 	},
