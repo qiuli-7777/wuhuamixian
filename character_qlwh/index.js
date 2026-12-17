@@ -3,6 +3,7 @@ import characters from "./character.js";
 import cards from "./card.js";
 import pinyins from "./pinyin.js";
 import skills from "./skill.js";
+import dahuangfengSkills from "./dahuangfeng.js";
 import translates from "./translate.js";
 import characterIntros from "./intro.js";
 import characterFilters from "./characterFilter.js";
@@ -139,7 +140,7 @@ const characterPack = {
 	characterIntro: { ...characterIntros },
 	characterReplace: { ...characterReplaces },
 	card: { ...cards },
-	skill: { ...skills },
+	skill: { ...skills, ...dahuangfengSkills },
 	translate: { ...translates, ...voices, ...characterSortTranslate },
 	pinyins: { ...pinyins },
 };
